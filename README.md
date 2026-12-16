@@ -1,6 +1,6 @@
 # API Config Manager
 
-> 声明：本项目基于 API Config Manager（https://github.com/Lorenzzz-Elio/api-config-manager）进行二次修改与适配，仅限个人自用，原项目版权归原作者所有。
+> 声明：本项目基于 API Config Manager（ https://github.com/Lorenzzz-Elio/api-config-manager ）进行二次修改与适配，仅限个人自用，原项目版权归原作者所有。
 
 一款用于 SillyTavern / TauriTavern 的原生第三方扩展插件，用于保存、分组管理并一键切换多个 API 配置。
 
