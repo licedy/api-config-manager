@@ -43,7 +43,7 @@ const SOURCE_SECRET_KEYS = {
 // 扩展信息
 const EXTENSION_INFO = {
     name: 'API配置管理器',
-    version: '1.3.1',
+    version: '1.3.2',
     author: 'Lorenzzz-Elio',
     repository: 'https://github.com/Lorenzzz-Elio/api-config-manager'
 };
@@ -503,7 +503,6 @@ function saveNewConfig() {
         toastr.success(`已更新配置: ${name}`, 'API配置管理器');
         editingIndex = -1; // 重置编辑状态
         $('#api-config-save').text('保存配置'); // 重置按钮文本
-        $('#api-config-cancel').hide(); // 隐藏取消按钮
     } else {
         // 检查是否已存在同名配置
         const existingIndex = extension_settings[MODULE_NAME].configs.findIndex(c => c.name === name);
@@ -532,6 +531,13 @@ function saveNewConfig() {
     }
 
     saveSettingsDebounced();
+    resetConfigFormFields();
+    closeConfigForm(false);
+    renderConfigList();
+}
+
+// 清空配置表单输入
+function resetConfigFormFields() {
     $('#api-config-name').val('');
     $('#api-config-group').val('');
     $('#api-config-url').val('');
@@ -541,7 +547,51 @@ function saveNewConfig() {
     $('#api-config-model').val('');
     $('#api-config-model-select').hide(); // 隐藏模型选择下拉框
     updateFormBySource($('#api-config-source').val());
-    renderConfigList();
+}
+
+// 展开配置表单
+function openConfigForm(isEdit = false, onShown = null) {
+    const $toggle = $('#api-config-toggle-form');
+    const $wrapper = $('#api-config-form-wrapper');
+    const $title = $('#api-config-form-title');
+    const $icon = $toggle.find('.api-config-toggle-icon');
+
+    $title.text(isEdit ? '编辑配置' : '添加新配置');
+    $icon
+        .removeClass('fa-plus fa-pen-to-square')
+        .addClass(isEdit ? 'fa-pen-to-square' : 'fa-plus');
+    $toggle.addClass('is-open').attr('aria-expanded', 'true');
+
+    if ($wrapper.is(':visible')) {
+        if (typeof onShown === 'function') onShown();
+        return;
+    }
+
+    $wrapper.stop(true, true).slideDown(200, () => {
+        if (typeof onShown === 'function') onShown();
+    });
+}
+
+// 收起配置表单
+function closeConfigForm(resetEdit = false) {
+    if (resetEdit && editingIndex >= 0) {
+        editingIndex = -1;
+        $('#api-config-save').text('保存配置');
+        resetConfigFormFields();
+    }
+
+    const $toggle = $('#api-config-toggle-form');
+    const $wrapper = $('#api-config-form-wrapper');
+
+    $('#api-config-form-title').text('添加新配置');
+    $toggle
+        .removeClass('is-open')
+        .attr('aria-expanded', 'false')
+        .find('.api-config-toggle-icon')
+        .removeClass('fa-pen-to-square')
+        .addClass('fa-plus');
+
+    $wrapper.stop(true, true).slideUp(200);
 }
 
 function updateFormBySource(sourceValue) {
@@ -811,36 +861,34 @@ function editConfig(index) {
     // 设置编辑模式
     editingIndex = index;
     $('#api-config-save').text('更新配置');
-    $('#api-config-cancel').show(); // 显示取消按钮
 
-    // 滚动到表单顶部
-    $('#api-config-name')[0].scrollIntoView({ behavior: 'smooth' });
-
-    // 聚焦到名称字段
-    $('#api-config-name').focus();
+    // 自动展开表单并滚动聚焦
+    openConfigForm(true, () => {
+        const nameInput = $('#api-config-name')[0];
+        if (nameInput) {
+            nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        $('#api-config-name').focus();
+    });
 
     toastr.info(`正在编辑配置: ${config.name}`, 'API配置管理器');
 }
 
-// 取消编辑配置
+// 取消编辑/收起配置表单
 function cancelEditConfig() {
+    const wasEditing = editingIndex >= 0;
+
     // 重置编辑状态
     editingIndex = -1;
     $('#api-config-save').text('保存配置');
-    $('#api-config-cancel').hide(); // 隐藏取消按钮
 
-    // 清空表单
-    $('#api-config-name').val('');
-    $('#api-config-group').val('');
-    $('#api-config-url').val('');
-    $('#api-config-key').val('');
-    $('#api-config-reverse-proxy').val('');
-    $('#api-config-proxy-password').val('');
-    $('#api-config-model').val('');
-    $('#api-config-model-select').hide(); // 隐藏模型选择下拉框
-    updateFormBySource($('#api-config-source').val());
+    // 清空并收起表单
+    resetConfigFormFields();
+    closeConfigForm(false);
 
-    toastr.info('已取消编辑，切换到新建配置模式', 'API配置管理器');
+    if (wasEditing) {
+        toastr.info('已取消编辑', 'API配置管理器');
+    }
 }
 
 // 创建UI
@@ -865,32 +913,40 @@ async function createUI() {
                         <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                     </div>
                     <div class="inline-drawer-content">
-                        <div class="api-config-section">
-                            <h4>添加新配置</h4>
-                            <div class="flex-container flexFlowColumn flexGap5">
-                                <input type="text" id="api-config-name" placeholder="配置名称 (例如: OpenAI GPT-4)" class="text_pole">
-                                <input type="text" id="api-config-group" placeholder="分组名称 (可选，例如: 工作用)" class="text_pole">
-                                <select id="api-config-source" class="text_pole">
-                                    <option value="${CHAT_COMPLETION_SOURCES.CUSTOM}">Custom (OpenAI兼容)</option>
-                                    <option value="${CHAT_COMPLETION_SOURCES.MAKERSUITE}">Google AI Studio</option>
-                                </select>
-                                <input type="text" id="api-config-url" placeholder="Custom API URL (例如: https://api.openai.com/v1)" class="text_pole">
-                                <input type="password" id="api-config-key" placeholder="API密钥 (可选)" class="text_pole">
-                                <input type="text" id="api-config-reverse-proxy" placeholder="反代服务器URL (可选)" class="text_pole" style="display: none;">
-                                <input type="password" id="api-config-proxy-password" placeholder="反代密码/Token (可选)" class="text_pole" style="display: none;">
-                                <div class="flex-container flexGap5 model-input-container">
-                                    <input type="text" id="api-config-model" placeholder="首选模型 (可选，例如: gpt-4)" class="text_pole" style="flex: 1;">
-                                    <button id="api-config-fetch-models" class="menu_button" style="white-space: nowrap;">获取模型</button>
+                        <div class="api-config-section api-config-add-section">
+                            <button type="button" id="api-config-toggle-form" class="menu_button api-config-toggle-btn" aria-expanded="false">
+                                <span class="api-config-toggle-left">
+                                    <i class="fa-solid fa-plus api-config-toggle-icon"></i>
+                                    <span id="api-config-form-title">添加新配置</span>
+                                </span>
+                                <i class="fa-solid fa-chevron-down api-config-toggle-arrow"></i>
+                            </button>
+                            <div id="api-config-form-wrapper" class="api-config-form-wrapper" style="display: none;">
+                                <div class="flex-container flexFlowColumn flexGap5">
+                                    <input type="text" id="api-config-name" placeholder="配置名称 (例如: OpenAI GPT-4)" class="text_pole">
+                                    <input type="text" id="api-config-group" placeholder="分组名称 (可选，例如: 工作用)" class="text_pole">
+                                    <select id="api-config-source" class="text_pole">
+                                        <option value="${CHAT_COMPLETION_SOURCES.CUSTOM}">Custom (OpenAI兼容)</option>
+                                        <option value="${CHAT_COMPLETION_SOURCES.MAKERSUITE}">Google AI Studio</option>
+                                    </select>
+                                    <input type="text" id="api-config-url" placeholder="Custom API URL (例如: https://api.openai.com/v1)" class="text_pole">
+                                    <input type="password" id="api-config-key" placeholder="API密钥 (可选)" class="text_pole">
+                                    <input type="text" id="api-config-reverse-proxy" placeholder="反代服务器URL (可选)" class="text_pole" style="display: none;">
+                                    <input type="password" id="api-config-proxy-password" placeholder="反代密码/Token (可选)" class="text_pole" style="display: none;">
+                                    <div class="flex-container flexGap5 model-input-container">
+                                        <input type="text" id="api-config-model" placeholder="首选模型 (可选，例如: gpt-4)" class="text_pole" style="flex: 1;">
+                                        <button id="api-config-fetch-models" class="menu_button" style="white-space: nowrap;">获取模型</button>
+                                    </div>
+                                    <select id="api-config-model-select" class="text_pole" style="display: none;">
+                                        <option value="">选择模型...</option>
+                                    </select>
+                                    <div class="flex-container flexGap5 button-container">
+                                        <button id="api-config-save" class="menu_button">保存配置</button>
+                                        <button id="api-config-cancel" class="menu_button">取消</button>
+                                    </div>
                                 </div>
-                                <select id="api-config-model-select" class="text_pole" style="display: none;">
-                                    <option value="">选择模型...</option>
-                                </select>
-                                <div class="flex-container flexGap5 button-container">
-                                    <button id="api-config-save" class="menu_button">保存配置</button>
-                                    <button id="api-config-cancel" class="menu_button" style="display: none;">❌ 取消</button>
-                                </div>
+                                <small id="api-config-source-hint">Custom：使用OpenAI兼容接口（可用于反代OpenAI兼容服务）。</small>
                             </div>
-                            <small id="api-config-source-hint">Custom：使用OpenAI兼容接口（可用于反代OpenAI兼容服务）。</small>
                         </div>
                         <div class="api-config-section">
                             <h4>已保存的配置</h4>
@@ -931,10 +987,22 @@ async function createUI() {
 
 // 绑定事件
 function bindEvents() {
+    // 折叠/展开添加配置表单
+    $(document).on('click', '#api-config-toggle-form', function() {
+        const $wrapper = $('#api-config-form-wrapper');
+        if ($wrapper.is(':visible')) {
+            closeConfigForm(true);
+        } else {
+            openConfigForm(false, () => {
+                $('#api-config-name').focus();
+            });
+        }
+    });
+
     // 保存新配置
     $(document).on('click', '#api-config-save', saveNewConfig);
 
-    // 取消编辑配置
+    // 取消编辑/收起配置表单
     $(document).on('click', '#api-config-cancel', cancelEditConfig);
 
     // 获取模型列表

@@ -1,0 +1,11 @@
+{
+  "name": "api-config-manager-preview",
+  "private": true,
+  "description": "Zero-dependency static preview launcher for licedy/api-config-manager",
+  "scripts": {
+    "dev": "node preview/server.mjs",
+    "start": "node preview/server.mjs",
+    "build": "node --check preview/server.mjs",
+    "lint": "node --check preview/server.mjs"
+  }
+}

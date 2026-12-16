@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>licedy/api-config-manager — 发布说明</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f6f7f9;
+            --card: #ffffff;
+            --text: #1c1f23;
+            --muted: #5c6672;
+            --border: #e2e6ec;
+            --accent: #2563eb;
+            --tag-bg: #eff6ff;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #111317;
+                --card: #181b21;
+                --text: #e6e9ef;
+                --muted: #98a2b3;
+                --border: #2a303b;
+                --accent: #60a5fa;
+                --tag-bg: #1e293b;
+            }
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 32px 16px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+        }
+        main {
+            max-width: 680px;
+            margin: 0 auto;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 28px;
+        }
+        header {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 16px;
+            margin-bottom: 20px;
+        }
+        h1 {
+            margin: 0;
+            font-size: 20px;
+            font-weight: 600;
+        }
+        .version {
+            font-size: 13px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: var(--accent);
+            background: var(--tag-bg);
+            border: 1px solid var(--border);
+            padding: 2px 8px;
+            border-radius: 6px;
+        }
+        p {
+            margin: 0 0 14px;
+            color: var(--text);
+            font-size: 14px;
+        }
+        .notice {
+            font-size: 13px;
+            color: var(--muted);
+            padding: 10px 12px;
+            border-left: 3px solid var(--accent);
+            background: var(--bg);
+            border-radius: 0 6px 6px 0;
+            margin-bottom: 20px;
+        }
+        h2 {
+            margin: 20px 0 10px;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        pre {
+            margin: 0;
+            padding: 14px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            white-space: pre-wrap;
+            word-break: break-word;
+            font-size: 13px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: var(--text);
+        }
+        footer {
+            margin-top: 20px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+            color: var(--muted);
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <header>
+            <h1 id="plugin-name">licedy/api-config-manager</h1>
+            <span class="version" id="plugin-version">v1.3.2</span>
+        </header>
+
+        <p id="plugin-desc">用于 SillyTavern / TauriTavern 的原生第三方扩展插件，支持保存、分组管理与一键切换多个 API 配置（Custom OpenAI 兼容与 Google AI Studio）。</p>
+
+        <div class="notice">
+            本页面仅为静态发布说明预览壳，不包含任何插件运行逻辑；插件实际入口位于仓库根目录（manifest.json、index.js、style.css）。
+        </div>
+
+        <h2>最近更新记录</h2>
+        <pre id="plugin-changelog">## v1.3.2 (2026-12-16)
+
+### 界面与交互优化
+- 添加新配置默认折叠：将“添加新配置”表单改为折叠触发按钮，默认收起以优先展示已保存的配置列表。
+- 自动展开与收起：点击卡片“编辑”时自动展开并聚焦表单；保存成功或点击“取消”后自动清空并收起表单。</pre>
+
+        <footer>
+            运行环境：SillyTavern / TauriTavern 原生扩展（纯原生 ES Module，免编译）
+        </footer>
+    </main>
+
+    <script>
+        (async function syncMeta() {
+            try {
+                const res = await fetch('/preview/meta.json', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data.version) {
+                    document.getElementById('plugin-version').textContent = 'v' + String(data.version).replace(/^v/i, '');
+                }
+                if (data.changelog) {
+                    document.getElementById('plugin-changelog').textContent = data.changelog.trim();
+                }
+            } catch (_) {
+                // 保持页面内静态兜底信息
+            }
+        })();
+    </script>
+</body>
+</html>

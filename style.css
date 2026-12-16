@@ -139,6 +139,53 @@
     font-size: 14px;
 }
 
+/* 添加新配置折叠按钮与表单容器 */
+.api-config-toggle-btn {
+    width: 100%;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px !important;
+    margin: 0;
+    background: var(--SmartThemeBotMesBlurTintColor);
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+    color: var(--SmartThemeEmColor);
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.api-config-toggle-btn:hover {
+    background: var(--SmartThemeUserMesBlurTintColor);
+    border-color: var(--SmartThemeEmColor);
+}
+
+.api-config-toggle-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.api-config-toggle-arrow {
+    font-size: 12px;
+    opacity: 0.8;
+    transition: transform 0.2s ease;
+}
+
+.api-config-toggle-btn.is-open .api-config-toggle-arrow {
+    transform: rotate(180deg);
+}
+
+.api-config-form-wrapper {
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 6px;
+    background: var(--SmartThemeBlurTintColor);
+}
+
 .api-config-group-header {
     display: flex;
     align-items: center;
