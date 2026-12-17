@@ -11,39 +11,28 @@ try {
     console.log('rotateSecret not available in this SillyTavern version');
 }
 import { oai_settings } from '../../../../../scripts/openai.js';
+import {
+    CHAT_COMPLETION_SOURCES,
+    VERTEXAI_AUTH_MODES,
+    VERTEXAI_COMMON_REGIONS,
+    SUPPORTED_SOURCES,
+    SOURCE_LABELS,
+    SOURCE_MODEL_SELECTORS,
+    SOURCE_MODEL_SETTING_KEYS,
+    normalizeSource,
+    normalizeVertexAuthMode,
+    getSourceSecretKey,
+    applyVertexAiFields,
+    pullCurrentTavernConfig,
+} from './modules/current-config.js';
 
 // 扩展名称
 const MODULE_NAME = 'api-config-manager';
 
-const CHAT_COMPLETION_SOURCES = {
-    CUSTOM: 'custom',
-    MAKERSUITE: 'makersuite',
-};
-
-const SOURCE_LABELS = {
-    [CHAT_COMPLETION_SOURCES.CUSTOM]: 'Custom (OpenAI兼容)',
-    [CHAT_COMPLETION_SOURCES.MAKERSUITE]: 'Google AI Studio',
-};
-
-const SOURCE_MODEL_SELECTORS = {
-    [CHAT_COMPLETION_SOURCES.CUSTOM]: '#model_custom_select',
-    [CHAT_COMPLETION_SOURCES.MAKERSUITE]: '#model_google_select',
-};
-
-const SOURCE_MODEL_SETTING_KEYS = {
-    [CHAT_COMPLETION_SOURCES.CUSTOM]: 'custom_model',
-    [CHAT_COMPLETION_SOURCES.MAKERSUITE]: 'google_model',
-};
-
-const SOURCE_SECRET_KEYS = {
-    [CHAT_COMPLETION_SOURCES.CUSTOM]: SECRET_KEYS.CUSTOM,
-    [CHAT_COMPLETION_SOURCES.MAKERSUITE]: SECRET_KEYS.MAKERSUITE,
-};
-
 // 扩展信息
 const EXTENSION_INFO = {
     name: 'API配置管理器',
-    version: '1.3.2',
+    version: '1.4.0',
     author: 'Lorenzzz-Elio',
     repository: 'https://github.com/Lorenzzz-Elio/api-config-manager'
 };
@@ -56,6 +45,8 @@ const defaultSettings = {
 
 // 编辑状态
 let editingIndex = -1;
+// 从当前界面拉取或编辑已有配置时绑定的酒馆密钥ID（当无法读取明文时仍可切回原密钥）
+let pendingBoundSecret = null;
 
 async function findExistingSecretIdByValue(key, value) {
     const secrets = Array.isArray(secret_state?.[key]) ? secret_state[key] : [];
@@ -103,11 +94,6 @@ async function ensureSecretActive(key, value, label) {
     return await writeSecret(key, value, label);
 }
 
-function normalizeSource(source) {
-    if (source === CHAT_COMPLETION_SOURCES.MAKERSUITE) return CHAT_COMPLETION_SOURCES.MAKERSUITE;
-    return CHAT_COMPLETION_SOURCES.CUSTOM;
-}
-
 function getSourceLabel(source) {
     const normalized = normalizeSource(source);
     if (normalized !== source && source) {
@@ -146,18 +132,20 @@ function setReverseProxyFields(reverseProxy, proxyPassword) {
 
 async function setSourceSecretIfProvided(source, configName, value, config) {
     const normalized = normalizeSource(source);
-    const secretKey = SOURCE_SECRET_KEYS[normalized];
-    if (!secretKey || !value) return;
+    const secretKey = getSourceSecretKey(normalized, SECRET_KEYS, config?.vertexaiAuthMode);
+    if (!secretKey) return;
+
+    const knownId =
+        (config?.secretIds && typeof config.secretIds === 'object' && config.secretIds[secretKey]) ||
+        (normalized === CHAT_COMPLETION_SOURCES.CUSTOM ? config?.secretId : null);
+
+    if (!value && !knownId) return;
 
     const label = `ACM: ${configName || getSourceLabel(normalized)}`;
 
     if (!secret_state || Object.keys(secret_state).length === 0) {
         await readSecretState();
     }
-
-    const knownId =
-        (config?.secretIds && typeof config.secretIds === 'object' && config.secretIds[secretKey]) ||
-        (normalized === CHAT_COMPLETION_SOURCES.CUSTOM ? config?.secretId : null);
 
     const secrets = Array.isArray(secret_state?.[secretKey]) ? secret_state[secretKey] : [];
     const hasKnownSecret = knownId ? secrets.some(s => s?.id === knownId) : false;
@@ -168,6 +156,8 @@ async function setSourceSecretIfProvided(source, configName, value, config) {
         }
         return;
     }
+
+    if (!value) return;
 
     const id = await ensureSecretActive(secretKey, value, label);
     if (!id) return;
@@ -233,8 +223,8 @@ async function applyConfig(config) {
         }
 
         const rawSource = typeof config?.source === 'string' ? config.source : CHAT_COMPLETION_SOURCES.CUSTOM;
-        if (rawSource && ![CHAT_COMPLETION_SOURCES.CUSTOM, CHAT_COMPLETION_SOURCES.MAKERSUITE].includes(rawSource)) {
-            toastr.error(`该配置的来源“${rawSource}”已不再受此扩展支持，请编辑配置并改为Custom/Google AI Studio`, 'API配置管理器');
+        if (rawSource && !SUPPORTED_SOURCES.includes(rawSource)) {
+            toastr.error(`该配置的来源“${rawSource}”暂不受此扩展支持，请编辑配置并改为 Custom / Google AI Studio / Google Vertex AI`, 'API配置管理器');
             return;
         }
 
@@ -248,6 +238,9 @@ async function applyConfig(config) {
                 oai_settings.custom_url = customUrl;
             }
         } else if (source === CHAT_COMPLETION_SOURCES.MAKERSUITE) {
+            setReverseProxyFields(config.reverseProxy, config.proxyPassword);
+        } else if (source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+            applyVertexAiFields(config, typeof oai_settings !== 'undefined' ? oai_settings : undefined);
             setReverseProxyFields(config.reverseProxy, config.proxyPassword);
         }
 
@@ -369,6 +362,9 @@ async function fetchAvailableModels() {
     const apiKey = $('#api-config-key').val().trim();
     const reverseProxy = $('#api-config-reverse-proxy').val().trim();
     const proxyPassword = $('#api-config-proxy-password').val().trim();
+    const vertexaiAuthMode = normalizeVertexAuthMode($('#api-config-vertexai-auth-mode').val());
+    const vertexaiRegion = $('#api-config-vertexai-region').val().trim();
+    const vertexaiExpressProjectId = $('#api-config-vertexai-project-id').val().trim();
 
     if (source === CHAT_COMPLETION_SOURCES.CUSTOM && !customUrl) {
         toastr.error('请先输入Custom API URL', 'API配置管理器');
@@ -388,6 +384,11 @@ async function fetchAvailableModels() {
             if (!reverseProxy && apiKey) {
                 await ensureSecretActive(SECRET_KEYS.MAKERSUITE, apiKey, 'ACM: Fetch models (AI Studio)');
             }
+        } else if (source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+            if (!reverseProxy && apiKey) {
+                const vertexSecretKey = getSourceSecretKey(source, SECRET_KEYS, vertexaiAuthMode);
+                await ensureSecretActive(vertexSecretKey, apiKey, 'ACM: Fetch models (Vertex AI)');
+            }
         }
 
         /** @type {any} */
@@ -399,6 +400,14 @@ async function fetchAvailableModels() {
 
         if (source === CHAT_COMPLETION_SOURCES.CUSTOM) {
             requestData.custom_url = customUrl;
+        } else if (source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+            requestData.vertexai_auth_mode = vertexaiAuthMode;
+            if (vertexaiRegion) {
+                requestData.vertexai_region = vertexaiRegion;
+            }
+            if (vertexaiAuthMode === VERTEXAI_AUTH_MODES.EXPRESS && vertexaiExpressProjectId) {
+                requestData.vertexai_express_project_id = vertexaiExpressProjectId;
+            }
         }
 
         const response = await fetch('/api/backends/chat-completions/status', {
@@ -418,7 +427,7 @@ async function fetchAvailableModels() {
             throw new Error('API连接失败，请检查URL和密钥是否正确');
         }
 
-        if (data.data && Array.isArray(data.data)) {
+        if (data.data && Array.isArray(data.data) && data.data.length > 0) {
             const modelSelect = $('#api-config-model-select');
             modelSelect.empty().append('<option value="">选择模型...</option>');
 
@@ -431,6 +440,24 @@ async function fetchAvailableModels() {
 
             modelSelect.show();
             toastr.success(`已获取到 ${models.length} 个可用模型`, 'API配置管理器');
+        } else if (source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+            // Vertex AI 在部分版本中使用酒馆内置静态模型下拉列表，提供平滑回退
+            const builtinOptions = $('#model_vertexai_select option')
+                .map((_, el) => $(el).val())
+                .get()
+                .filter(Boolean);
+
+            if (builtinOptions.length > 0) {
+                const modelSelect = $('#api-config-model-select');
+                modelSelect.empty().append('<option value="">选择模型...</option>');
+                builtinOptions.forEach(modelId => {
+                    modelSelect.append(`<option value="${modelId}">${modelId}</option>`);
+                });
+                modelSelect.show();
+                toastr.success(`已加载酒馆内置的 ${builtinOptions.length} 个 Vertex AI 模型`, 'API配置管理器');
+            } else {
+                throw new Error('未获取到 Vertex AI 模型列表，请直接手动输入模型名');
+            }
         } else {
             throw new Error('API返回的数据格式不正确');
         }
@@ -453,7 +480,13 @@ function saveNewConfig() {
     const key = $('#api-config-key').val().trim();
     const reverseProxy = $('#api-config-reverse-proxy').val().trim();
     const proxyPassword = $('#api-config-proxy-password').val().trim();
+    const vertexaiAuthMode = normalizeVertexAuthMode($('#api-config-vertexai-auth-mode').val());
+    const vertexaiRegion = $('#api-config-vertexai-region').val().trim();
+    const vertexaiExpressProjectId = $('#api-config-vertexai-project-id').val().trim();
     const model = $('#api-config-model').val().trim();
+
+    const secretKey = getSourceSecretKey(source, SECRET_KEYS, vertexaiAuthMode);
+    const hasPendingBoundSecret = Boolean(pendingBoundSecret && pendingBoundSecret.secretKey === secretKey && pendingBoundSecret.id);
 
     if (!name) {
         toastr.error('请输入配置名称', 'API配置管理器');
@@ -461,15 +494,21 @@ function saveNewConfig() {
     }
 
     if (source === CHAT_COMPLETION_SOURCES.CUSTOM) {
-        if (!customUrl && !key) {
+        if (!customUrl && !key && !hasPendingBoundSecret) {
             toastr.error('Custom配置请至少输入URL或密钥', 'API配置管理器');
             return;
         }
     } else if (source === CHAT_COMPLETION_SOURCES.MAKERSUITE) {
-        if (!reverseProxy && !key) {
+        if (!reverseProxy && !key && !hasPendingBoundSecret) {
             toastr.info('未填写反代URL和密钥：将使用酒馆已保存的Google AI Studio密钥（如已配置）', 'API配置管理器');
         }
+    } else if (source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+        if (!reverseProxy && !key && !hasPendingBoundSecret) {
+            toastr.info('未填写反代URL和凭证：将使用酒馆已保存的Google Vertex AI凭证（如已配置）', 'API配置管理器');
+        }
     }
+
+    const isProxySource = source === CHAT_COMPLETION_SOURCES.MAKERSUITE || source === CHAT_COMPLETION_SOURCES.VERTEXAI;
 
     const config = {
         name: name,
@@ -478,26 +517,46 @@ function saveNewConfig() {
         url: source === CHAT_COMPLETION_SOURCES.CUSTOM ? customUrl : undefined,
         customUrl: source === CHAT_COMPLETION_SOURCES.CUSTOM ? customUrl : undefined,
         key: key,
-        reverseProxy: source === CHAT_COMPLETION_SOURCES.MAKERSUITE ? reverseProxy : undefined,
-        proxyPassword: source === CHAT_COMPLETION_SOURCES.MAKERSUITE ? proxyPassword : undefined,
+        reverseProxy: isProxySource ? reverseProxy : undefined,
+        proxyPassword: isProxySource ? proxyPassword : undefined,
+        vertexaiAuthMode: source === CHAT_COMPLETION_SOURCES.VERTEXAI ? vertexaiAuthMode : undefined,
+        vertexaiRegion: source === CHAT_COMPLETION_SOURCES.VERTEXAI ? vertexaiRegion : undefined,
+        vertexaiExpressProjectId: (source === CHAT_COMPLETION_SOURCES.VERTEXAI && vertexaiAuthMode === VERTEXAI_AUTH_MODES.EXPRESS)
+            ? vertexaiExpressProjectId
+            : undefined,
         model: model || undefined, // 只有在有值时才保存model字段
         secretId: undefined,
         secretIds: undefined,
+        secretLabels: undefined,
+    };
+
+    if (hasPendingBoundSecret) {
+        config.secretIds = { [secretKey]: pendingBoundSecret.id };
+        if (pendingBoundSecret.label) {
+            config.secretLabels = { [secretKey]: pendingBoundSecret.label };
+        }
+    }
+
+    const inheritPreviousSecretIfUnchanged = (previousConfig) => {
+        if (config.secretIds?.[secretKey]) return;
+        const prevSource = normalizeSource(previousConfig?.source);
+        const prevAuthMode = previousConfig?.vertexaiAuthMode;
+        const prevSecretKey = getSourceSecretKey(prevSource, SECRET_KEYS, prevAuthMode);
+        const prevSecretId =
+            (previousConfig?.secretIds && typeof previousConfig.secretIds === 'object' && secretKey ? previousConfig.secretIds[secretKey] : null) ||
+            (source === CHAT_COMPLETION_SOURCES.CUSTOM ? previousConfig?.secretId : null);
+
+        if (prevSecretId && previousConfig?.key === config.key && prevSource === source && prevSecretKey === secretKey) {
+            config.secretId = previousConfig.secretId;
+            config.secretIds = previousConfig.secretIds;
+            config.secretLabels = previousConfig.secretLabels;
+        }
     };
 
     if (editingIndex >= 0) {
         // 更新现有配置（编辑模式）
         const previousConfig = extension_settings[MODULE_NAME].configs[editingIndex];
-        const secretKey = SOURCE_SECRET_KEYS[source];
-        const prevSource = normalizeSource(previousConfig?.source);
-        const prevSecretId =
-            (previousConfig?.secretIds && typeof previousConfig.secretIds === 'object' && secretKey ? previousConfig.secretIds[secretKey] : null) ||
-            (source === CHAT_COMPLETION_SOURCES.CUSTOM ? previousConfig?.secretId : null);
-
-        if (prevSecretId && previousConfig?.key === config.key && prevSource === source) {
-            config.secretId = previousConfig.secretId;
-            config.secretIds = previousConfig.secretIds;
-        }
+        inheritPreviousSecretIfUnchanged(previousConfig);
 
         extension_settings[MODULE_NAME].configs[editingIndex] = config;
         toastr.success(`已更新配置: ${name}`, 'API配置管理器');
@@ -510,16 +569,7 @@ function saveNewConfig() {
         if (existingIndex >= 0) {
             // 更新现有配置
             const previousConfig = extension_settings[MODULE_NAME].configs[existingIndex];
-            const secretKey = SOURCE_SECRET_KEYS[source];
-            const prevSource = normalizeSource(previousConfig?.source);
-            const prevSecretId =
-                (previousConfig?.secretIds && typeof previousConfig.secretIds === 'object' && secretKey ? previousConfig.secretIds[secretKey] : null) ||
-                (source === CHAT_COMPLETION_SOURCES.CUSTOM ? previousConfig?.secretId : null);
-
-            if (prevSecretId && previousConfig?.key === config.key && prevSource === source) {
-                config.secretId = previousConfig.secretId;
-                config.secretIds = previousConfig.secretIds;
-            }
+            inheritPreviousSecretIfUnchanged(previousConfig);
 
             extension_settings[MODULE_NAME].configs[existingIndex] = config;
             toastr.success(`已更新配置: ${name}`, 'API配置管理器');
@@ -538,15 +588,85 @@ function saveNewConfig() {
 
 // 清空配置表单输入
 function resetConfigFormFields() {
+    pendingBoundSecret = null;
     $('#api-config-name').val('');
     $('#api-config-group').val('');
     $('#api-config-url').val('');
     $('#api-config-key').val('');
     $('#api-config-reverse-proxy').val('');
     $('#api-config-proxy-password').val('');
+    $('#api-config-vertexai-auth-mode').val(VERTEXAI_AUTH_MODES.EXPRESS);
+    $('#api-config-vertexai-region').val('');
+    $('#api-config-vertexai-project-id').val('');
     $('#api-config-model').val('');
     $('#api-config-model-select').hide(); // 隐藏模型选择下拉框
     updateFormBySource($('#api-config-source').val());
+}
+
+// 从当前酒馆界面拉取配置并填入表单
+async function pullCurrentConfigToForm() {
+    const $btn = $('#api-config-pull-current');
+    const originalHtml = $btn.html();
+    $btn.prop('disabled', true).text('正在拉取...');
+
+    try {
+        const pulled = await pullCurrentTavernConfig({
+            secret_state,
+            readSecretState,
+            findSecret,
+            oai_settings: typeof oai_settings !== 'undefined' ? oai_settings : undefined,
+            SECRET_KEYS,
+        });
+
+        if (!pulled.supported) {
+            toastr.warning(
+                `当前酒馆来源“${pulled.rawSource || '未知'}”暂不支持拉取，请先切换为 Custom / Google AI Studio / Google Vertex AI`,
+                'API配置管理器'
+            );
+            return;
+        }
+
+        // 先设置绑定密钥状态，再切换来源刷新表单提示
+        pendingBoundSecret = pulled.boundSecret || null;
+
+        $('#api-config-source').val(pulled.source);
+        if (pulled.source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+            $('#api-config-vertexai-auth-mode').val(pulled.vertexaiAuthMode || VERTEXAI_AUTH_MODES.EXPRESS);
+            $('#api-config-vertexai-region').val(pulled.vertexaiRegion || '');
+            $('#api-config-vertexai-project-id').val(pulled.vertexaiExpressProjectId || '');
+        }
+
+        updateFormBySource(pulled.source);
+
+        $('#api-config-url').val(pulled.customUrl || '');
+        $('#api-config-reverse-proxy').val(pulled.reverseProxy || '');
+        $('#api-config-proxy-password').val(pulled.proxyPassword || '');
+        $('#api-config-key').val(pulled.key || '');
+        $('#api-config-model').val(pulled.model || '');
+        $('#api-config-model-select').hide();
+
+        // 若配置名称尚未填写，自动按模型/来源填入建议名称
+        if (!$('#api-config-name').val().trim() && pulled.suggestedName) {
+            $('#api-config-name').val(pulled.suggestedName);
+        }
+
+        if (pulled.key) {
+            toastr.success(`已拉取当前 ${getSourceLabel(pulled.source)} 配置（含密钥）`, 'API配置管理器');
+        } else if (pulled.boundSecret) {
+            const labelHint = pulled.boundSecret.label ? ` (${pulled.boundSecret.label})` : '';
+            toastr.success(
+                `已拉取当前 ${getSourceLabel(pulled.source)} 配置，并自动绑定酒馆密钥${labelHint}`,
+                'API配置管理器'
+            );
+        } else {
+            toastr.success(`已拉取当前 ${getSourceLabel(pulled.source)} 配置`, 'API配置管理器');
+        }
+    } catch (error) {
+        console.error('拉取当前配置失败:', error);
+        toastr.error(`拉取当前配置失败: ${error.message}`, 'API配置管理器');
+    } finally {
+        $btn.prop('disabled', false).html(originalHtml);
+    }
 }
 
 // 展开配置表单
@@ -573,7 +693,7 @@ function openConfigForm(isEdit = false, onShown = null) {
 }
 
 // 收起配置表单
-function closeConfigForm(resetEdit = false) {
+function closeConfigForm(resetEdit = false, immediate = false) {
     if (resetEdit && editingIndex >= 0) {
         editingIndex = -1;
         $('#api-config-save').text('保存配置');
@@ -591,33 +711,73 @@ function closeConfigForm(resetEdit = false) {
         .removeClass('fa-pen-to-square')
         .addClass('fa-plus');
 
-    $wrapper.stop(true, true).slideUp(200);
+    if (immediate) {
+        $wrapper.stop(true, true).hide();
+    } else {
+        $wrapper.stop(true, true).slideUp(200);
+    }
 }
 
 function updateFormBySource(sourceValue) {
     const source = normalizeSource(sourceValue);
+    const vertexaiAuthMode = normalizeVertexAuthMode($('#api-config-vertexai-auth-mode').val());
+    const currentSecretKey = getSourceSecretKey(source, SECRET_KEYS, vertexaiAuthMode);
+
+    // 切换来源或认证模式后，若已绑定密钥不匹配当前 secretKey 则忽略提示
+    const activeBoundSecret = (pendingBoundSecret && pendingBoundSecret.secretKey === currentSecretKey)
+        ? pendingBoundSecret
+        : null;
+    const boundPlaceholder = activeBoundSecret
+        ? `已绑定当前酒馆密钥${activeBoundSecret.label ? ` (${activeBoundSecret.label})` : ''}，留空保存即可复用`
+        : null;
 
     const $customUrl = $('#api-config-url');
     const $apiKey = $('#api-config-key');
     const $reverseProxy = $('#api-config-reverse-proxy');
     const $proxyPassword = $('#api-config-proxy-password');
+    const $vertexAuthMode = $('#api-config-vertexai-auth-mode');
+    const $vertexRegion = $('#api-config-vertexai-region');
+    const $vertexProjectId = $('#api-config-vertexai-project-id');
     const $fetchModels = $('#api-config-fetch-models');
     const $hint = $('#api-config-source-hint');
 
     if (source === CHAT_COMPLETION_SOURCES.CUSTOM) {
         $customUrl.show().attr('placeholder', 'Custom API URL (例如: https://api.openai.com/v1)');
-        $apiKey.show().attr('placeholder', 'Custom API密钥 (可选)');
+        $apiKey.show().attr('placeholder', boundPlaceholder || 'Custom API密钥 (可选)');
         $reverseProxy.hide();
         $proxyPassword.hide();
+        $vertexAuthMode.hide();
+        $vertexRegion.hide();
+        $vertexProjectId.hide();
         $fetchModels.prop('disabled', false);
         $hint.text('Custom：使用OpenAI兼容接口（可用于反代OpenAI兼容服务）。');
     } else if (source === CHAT_COMPLETION_SOURCES.MAKERSUITE) {
         $customUrl.hide();
-        $apiKey.show().attr('placeholder', 'Google AI Studio API Key (可选；不填则使用酒馆已保存的密钥)');
+        $apiKey.show().attr('placeholder', boundPlaceholder || 'Google AI Studio API Key (可选；不填则使用酒馆已保存的密钥)');
         $reverseProxy.show().attr('placeholder', '反代服务器URL (可选；留空使用默认)');
         $proxyPassword.show().attr('placeholder', '反代密码/Key (可选；反代需要时填写)');
+        $vertexAuthMode.hide();
+        $vertexRegion.hide();
+        $vertexProjectId.hide();
         $fetchModels.prop('disabled', false);
         $hint.text('Google AI Studio：支持直接Key或使用反代（reverse_proxy + proxy_password）。');
+    } else if (source === CHAT_COMPLETION_SOURCES.VERTEXAI) {
+        $customUrl.hide();
+        $vertexAuthMode.show();
+        $vertexRegion.show();
+        $reverseProxy.show().attr('placeholder', '反代服务器URL (可选；留空使用官方节点)');
+        $proxyPassword.show().attr('placeholder', '反代密码/Key (可选；反代需要时填写)');
+        $fetchModels.prop('disabled', false);
+
+        if (vertexaiAuthMode === VERTEXAI_AUTH_MODES.FULL) {
+            $vertexProjectId.hide();
+            $apiKey.show().attr('placeholder', boundPlaceholder || '服务账号 JSON 凭证 (可选；不填则沿用酒馆已保存凭证)');
+            $hint.text('Google Vertex AI (Full 模式)：使用 GCP 服务账号 JSON 与区域节点，也支持反代。');
+        } else {
+            $vertexProjectId.show();
+            $apiKey.show().attr('placeholder', boundPlaceholder || 'Vertex AI Express API Key (可选；不填则沿用酒馆已保存密钥)');
+            $hint.text('Google Vertex AI (Express 模式)：使用 API Key、区域与可选 Project ID，也支持反代。');
+        }
     }
 }
 
@@ -844,11 +1004,28 @@ function renderConfigList() {
 // 编辑配置
 function editConfig(index) {
     const config = extension_settings[MODULE_NAME].configs[index];
+    const source = normalizeSource(config.source);
+    const vertexaiAuthMode = normalizeVertexAuthMode(config.vertexaiAuthMode);
+    const secretKey = getSourceSecretKey(source, SECRET_KEYS, vertexaiAuthMode);
+    const boundSecretId =
+        (config?.secretIds && typeof config.secretIds === 'object' ? config.secretIds[secretKey] : null) ||
+        (source === CHAT_COMPLETION_SOURCES.CUSTOM ? config?.secretId : null);
+
+    pendingBoundSecret = (!config.key && boundSecretId)
+        ? {
+            secretKey,
+            id: boundSecretId,
+            label: config?.secretLabels?.[secretKey] || '',
+        }
+        : null;
 
     // 填充表单
     $('#api-config-name').val(config.name);
     $('#api-config-group').val(config.group || '');
-    $('#api-config-source').val(normalizeSource(config.source)).trigger('change');
+    $('#api-config-vertexai-auth-mode').val(vertexaiAuthMode);
+    $('#api-config-vertexai-region').val(config.vertexaiRegion || '');
+    $('#api-config-vertexai-project-id').val(config.vertexaiExpressProjectId || '');
+    $('#api-config-source').val(source).trigger('change');
     $('#api-config-url').val((typeof config.customUrl === 'string' ? config.customUrl : config.url) || '');
     $('#api-config-key').val(config.key || '');
     $('#api-config-reverse-proxy').val(config.reverseProxy || '');
@@ -923,12 +1100,26 @@ async function createUI() {
                             </button>
                             <div id="api-config-form-wrapper" class="api-config-form-wrapper" style="display: none;">
                                 <div class="flex-container flexFlowColumn flexGap5">
+                                    <button type="button" id="api-config-pull-current" class="menu_button api-config-pull-btn" title="读取上方酒馆当前已调好的 API 配置">
+                                        <i class="fa-solid fa-file-import"></i>
+                                        <span>从当前界面拉取配置</span>
+                                    </button>
                                     <input type="text" id="api-config-name" placeholder="配置名称 (例如: OpenAI GPT-4)" class="text_pole">
                                     <input type="text" id="api-config-group" placeholder="分组名称 (可选，例如: 工作用)" class="text_pole">
                                     <select id="api-config-source" class="text_pole">
                                         <option value="${CHAT_COMPLETION_SOURCES.CUSTOM}">Custom (OpenAI兼容)</option>
                                         <option value="${CHAT_COMPLETION_SOURCES.MAKERSUITE}">Google AI Studio</option>
+                                        <option value="${CHAT_COMPLETION_SOURCES.VERTEXAI}">Google Vertex AI</option>
                                     </select>
+                                    <select id="api-config-vertexai-auth-mode" class="text_pole" style="display: none;">
+                                        <option value="${VERTEXAI_AUTH_MODES.EXPRESS}">Vertex AI 认证：Express 模式 (API Key)</option>
+                                        <option value="${VERTEXAI_AUTH_MODES.FULL}">Vertex AI 认证：Full 模式 (服务账号 JSON)</option>
+                                    </select>
+                                    <input type="text" id="api-config-vertexai-region" list="api-config-vertexai-regions" placeholder="Vertex AI 区域 (例如: global 或 us-central1)" class="text_pole" style="display: none;">
+                                    <datalist id="api-config-vertexai-regions">
+                                        ${VERTEXAI_COMMON_REGIONS.map(r => `<option value="${r}"></option>`).join('')}
+                                    </datalist>
+                                    <input type="text" id="api-config-vertexai-project-id" placeholder="Vertex AI Express Project ID (可选)" class="text_pole" style="display: none;">
                                     <input type="text" id="api-config-url" placeholder="Custom API URL (例如: https://api.openai.com/v1)" class="text_pole">
                                     <input type="password" id="api-config-key" placeholder="API密钥 (可选)" class="text_pole">
                                     <input type="text" id="api-config-reverse-proxy" placeholder="反代服务器URL (可选)" class="text_pole" style="display: none;">
@@ -948,8 +1139,7 @@ async function createUI() {
                                 <small id="api-config-source-hint">Custom：使用OpenAI兼容接口（可用于反代OpenAI兼容服务）。</small>
                             </div>
                         </div>
-                        <div class="api-config-section">
-                            <h4>已保存的配置</h4>
+                        <div class="api-config-section api-config-list-section">
                             <div id="api-config-list"></div>
                         </div>
                     </div>
@@ -985,8 +1175,38 @@ async function createUI() {
 
 
 
+// 每次打开/切换界面或折叠主面板时，自动收起“添加新配置”表单
+function bindPanelAutoCollapse() {
+    $(document).on('click', '.api_config_settings .inline-drawer-toggle, .drawer-toggle', function() {
+        closeConfigForm(true, true);
+    });
+
+    if (typeof MutationObserver === 'undefined') return;
+
+    const observedTargets = [];
+    const inlineContent = $('.api_config_settings .inline-drawer-content')[0];
+    const outerDrawer = $('.api_config_settings').closest('.drawer-content')[0];
+
+    if (inlineContent) observedTargets.push(inlineContent);
+    if (outerDrawer && outerDrawer !== inlineContent) observedTargets.push(outerDrawer);
+
+    observedTargets.forEach((el) => {
+        let wasVisible = $(el).is(':visible');
+        const observer = new MutationObserver(() => {
+            const isVisible = $(el).is(':visible');
+            if (isVisible !== wasVisible) {
+                wasVisible = isVisible;
+                closeConfigForm(true, true);
+            }
+        });
+        observer.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+    });
+}
+
 // 绑定事件
 function bindEvents() {
+    bindPanelAutoCollapse();
+
     // 折叠/展开添加配置表单
     $(document).on('click', '#api-config-toggle-form', function() {
         const $wrapper = $('#api-config-form-wrapper');
@@ -999,6 +1219,16 @@ function bindEvents() {
         }
     });
 
+    // 从当前酒馆界面拉取配置
+    $(document).on('click', '#api-config-pull-current', pullCurrentConfigToForm);
+
+    // 手动输入新密钥时解除旧密钥ID绑定，避免覆盖用户输入
+    $(document).on('input', '#api-config-key', function() {
+        if ($(this).val().trim()) {
+            pendingBoundSecret = null;
+        }
+    });
+
     // 保存新配置
     $(document).on('click', '#api-config-save', saveNewConfig);
 
@@ -1008,9 +1238,9 @@ function bindEvents() {
     // 获取模型列表
     $(document).on('click', '#api-config-fetch-models', fetchAvailableModels);
 
-    // 切换来源（更新表单展示）
-    $(document).on('change', '#api-config-source', function () {
-        updateFormBySource($(this).val());
+    // 切换来源或 Vertex AI 认证模式（更新表单展示）
+    $(document).on('change', '#api-config-source, #api-config-vertexai-auth-mode', function () {
+        updateFormBySource($('#api-config-source').val());
     });
 
     // 分组折叠/展开
@@ -1082,7 +1312,7 @@ function bindEvents() {
     });
 
     // 回车保存配置
-    $(document).on('keypress', '#api-config-name, #api-config-url, #api-config-key, #api-config-reverse-proxy, #api-config-proxy-password, #api-config-model', function(e) {
+    $(document).on('keypress', '#api-config-name, #api-config-group, #api-config-url, #api-config-key, #api-config-reverse-proxy, #api-config-proxy-password, #api-config-vertexai-region, #api-config-vertexai-project-id, #api-config-model', function(e) {
         if (e.which === 13) {
             saveNewConfig();
         }

@@ -11,7 +11,7 @@
 - 每次只做需求明确指定的最小化局部改动，禁止顺手重构无关模块或擅自改动未提及的 UI 布局。
 - 严禁使用 `// ...其余代码省略` 等占位符截断或省略已有代码。
 - **已确认保留的核心功能清单（未经允许严禁删减或破坏）**：
-  1. 多来源 API 配置管理：支持 Custom (OpenAI 兼容) 与 Google AI Studio (MakerSuite，含可选 `reverseProxy` 与 `proxyPassword`) 的新建、编辑、取消编辑与删除。
+  1. 多来源 API 配置管理：支持 Custom (OpenAI 兼容)、Google AI Studio (MakerSuite，含可选 `reverseProxy` 与 `proxyPassword`) 与 Google Vertex AI（Express / Full 认证模式、区域、可选 Project ID 与反代）的新建、编辑、取消编辑、删除，以及一键从当前酒馆界面拉取配置（支持明文读取与无明文时的 `secretId` 绑定）。
   2. 配置分组管理：支持自定义分组归类（默认“未分组”）以及分组折叠/展开状态持久化。
   3. 一键应用配置：切换来源、回填参数、通过酒馆 `secrets.js` 复用/轮换或写入密钥（保持对无 `rotateSecret` 旧版酒馆的降级兼容）、自动触发重连并在连接后自动选中或注入首选模型。
   4. 模型列表获取：支持通过表单按钮拉取可用模型列表并填充首选模型输入框。

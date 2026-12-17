@@ -111,21 +111,21 @@
     <main>
         <header>
             <h1 id="plugin-name">licedy/api-config-manager</h1>
-            <span class="version" id="plugin-version">v1.3.2</span>
+            <span class="version" id="plugin-version">v1.4.0</span>
         </header>
 
-        <p id="plugin-desc">用于 SillyTavern / TauriTavern 的原生第三方扩展插件，支持保存、分组管理与一键切换多个 API 配置（Custom OpenAI 兼容与 Google AI Studio）。</p>
+        <p id="plugin-desc">用于 SillyTavern / TauriTavern 的原生第三方扩展插件，支持保存、分组管理与一键切换多个 API 配置（Custom OpenAI 兼容、Google AI Studio 与 Google Vertex AI），支持一键拉取当前酒馆界面配置。</p>
 
         <div class="notice">
             本页面仅为静态发布说明预览壳，不包含任何插件运行逻辑；插件实际入口位于仓库根目录（manifest.json、index.js、style.css）。
         </div>
 
         <h2>最近更新记录</h2>
-        <pre id="plugin-changelog">## v1.3.2 (2026-12-16)
+        <pre id="plugin-changelog">## v1.4.0 (2026-12-17)
 
-### 界面与交互优化
-- 添加新配置默认折叠：将“添加新配置”表单改为折叠触发按钮，默认收起以优先展示已保存的配置列表。
-- 自动展开与收起：点击卡片“编辑”时自动展开并聚焦表单；保存成功或点击“取消”后自动清空并收起表单。</pre>
+### 新功能
+- 一键拉取当前界面配置：在“添加新配置”表单顶部新增“从当前界面拉取配置”按钮，支持自动回填参数与密钥绑定。
+- 支持 Google Vertex AI：支持 Express 模式、Full 服务账号模式、区域节点与可选反代。</pre>
 
         <footer>
             运行环境：SillyTavern / TauriTavern 原生扩展（纯原生 ES Module，免编译）
