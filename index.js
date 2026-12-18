@@ -32,7 +32,7 @@ const MODULE_NAME = 'api-config-manager';
 // 扩展信息
 const EXTENSION_INFO = {
     name: 'API配置管理器',
-    version: '1.4.0',
+    version: '1.4.1',
     author: 'Lorenzzz-Elio',
     repository: 'https://github.com/Lorenzzz-Elio/api-config-manager'
 };
@@ -100,6 +100,15 @@ function getSourceLabel(source) {
         return `Unsupported (${source})`;
     }
     return SOURCE_LABELS[normalized] || SOURCE_LABELS[CHAT_COMPLETION_SOURCES.CUSTOM];
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
 
 function getModelSelectSelector(source) {
@@ -957,11 +966,12 @@ function renderConfigList() {
     // 渲染每个分组
     Object.keys(grouped).sort().forEach(groupName => {
         const groupItems = grouped[groupName];
+        const safeGroupName = escapeHtml(groupName);
 
         const groupHeader = $(`
-            <div class="api-config-group-header" data-group="${groupName}">
+            <div class="api-config-group-header" data-group="${safeGroupName}">
                 <i class="fa-solid fa-chevron-down"></i>
-                <span>${groupName}</span>
+                <span class="api-config-group-name">${safeGroupName}</span>
                 <span class="api-config-group-count">(${groupItems.length})</span>
             </div>
         `);
@@ -969,20 +979,31 @@ function renderConfigList() {
         const groupContent = $('<div class="api-config-group-content"></div>');
 
         groupItems.forEach(({ config, index }) => {
-            const sourceLabel = getSourceLabel(config.source);
+            const normalizedSource = normalizeSource(config.source);
+            const sourceLabel = escapeHtml(getSourceLabel(config.source));
+            const sourceClass = normalizedSource !== CHAT_COMPLETION_SOURCES.CUSTOM
+                ? ` api-config-item-${normalizedSource}`
+                : '';
+            const safeName = escapeHtml(config.name);
+            const safeModel = config.model ? escapeHtml(config.model) : '';
+
             const configItem = $(`
-                <div class="api-config-item">
-                    <div class="api-config-info">
-                        <div class="api-config-name">
-                            ${config.name}
-                            <span class="api-config-source-tag">${sourceLabel}</span>
+                <div class="api-config-item${sourceClass}" title="${sourceLabel}">
+                    <div class="api-config-row-top">
+                        <div class="api-config-title-wrap">
+                            <span class="api-config-name" title="${safeName}">${safeName}</span>
                         </div>
-                        ${config.model ? `<div class="api-config-model">首选模型: ${config.model}</div>` : '<div class="api-config-no-model">未设置模型</div>'}
+                        <div class="api-config-item-actions">
+                            <button type="button" class="menu_button api-config-btn api-config-apply" data-index="${index}" title="应用此配置">应用</button>
+                            <button type="button" class="menu_button api-config-btn api-config-edit" data-index="${index}" title="编辑此配置">编辑</button>
+                            <button type="button" class="menu_button api-config-btn api-config-delete" data-index="${index}" title="删除此配置">删</button>
+                        </div>
                     </div>
-                    <div class="api-config-actions">
-                        <button class="menu_button api-config-apply" data-index="${index}">应用</button>
-                        <button class="menu_button api-config-edit" data-index="${index}">编辑</button>
-                        <button class="menu_button api-config-delete" data-index="${index}">删除</button>
+                    <div class="api-config-row-meta">
+                        ${safeModel
+                            ? `<span class="api-config-model" title="${safeModel}"><i class="fa-solid fa-microchip"></i><span class="api-config-model-text">${safeModel}</span></span>`
+                            : '<span class="api-config-no-model"><i class="fa-solid fa-microchip"></i><span>未设置模型</span></span>'
+                        }
                     </div>
                 </div>
             `);
