@@ -111,21 +111,21 @@
     <main>
         <header>
             <h1 id="plugin-name">licedy/api-config-manager</h1>
-            <span class="version" id="plugin-version">v1.4.1</span>
+            <span class="version" id="plugin-version">v1.5.0</span>
         </header>
 
-        <p id="plugin-desc">用于 SillyTavern / TauriTavern 的原生第三方扩展插件，支持保存、分组管理与一键切换多个 API 配置（Custom OpenAI 兼容、Google AI Studio 与 Google Vertex AI），支持一键拉取当前酒馆界面配置。</p>
+        <p id="plugin-desc">用于 SillyTavern / TauriTavern 的原生第三方扩展插件，支持保存、分组管理与一键切换多个 API 配置（Custom OpenAI 兼容、Google AI Studio 与 Google Vertex AI），支持一键拉取当前界面配置与全局副 API 输入框小钥匙快速填写。</p>
 
         <div class="notice">
             本页面仅为静态发布说明预览壳，不包含任何插件运行逻辑；插件实际入口位于仓库根目录（manifest.json、index.js、style.css）。
         </div>
 
         <h2>最近更新记录</h2>
-        <pre id="plugin-changelog">## v1.4.1 (2026-12-17)
+        <pre id="plugin-changelog">## v1.5.0 (2026-12-22)
 
-### 界面紧凑布局重构
-- 高密度双行卡片：首行左置配置名、右置同行紧凑按钮（应用 / 编辑 / 删），次行单行展示模型名，大幅提升 360px 窄屏空间利用率。
-- 去除来源文字标签：改为仅对非自定义来源（AI Studio / Vertex AI）添加跟随主题配色的左侧强调边区分。</pre>
+### 新功能
+- 全局 API 输入框小钥匙快速填写：在任意第三方副 API 插件的 URL / 密钥 / 模型输入框聚焦时浮现小钥匙，支持分组选择与筛选。
+- 智能整套联动填充：选中方案后默认自动联动填入同一面板内的 URL、密钥与模型（可切换仅填当前框），标题栏新增全局小钥匙总开关。</pre>
 
         <footer>
             运行环境：SillyTavern / TauriTavern 原生扩展（纯原生 ES Module，免编译）

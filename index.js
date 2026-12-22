@@ -25,6 +25,7 @@ import {
     applyVertexAiFields,
     pullCurrentTavernConfig,
 } from './modules/current-config.js';
+import { initGlobalQuickFill } from './modules/quick-fill.js';
 
 // 扩展名称
 const MODULE_NAME = 'api-config-manager';
@@ -32,7 +33,7 @@ const MODULE_NAME = 'api-config-manager';
 // 扩展信息
 const EXTENSION_INFO = {
     name: 'API配置管理器',
-    version: '1.4.1',
+    version: '1.5.0',
     author: 'Lorenzzz-Elio',
     repository: 'https://github.com/Lorenzzz-Elio/api-config-manager'
 };
@@ -40,13 +41,17 @@ const EXTENSION_INFO = {
 // 默认设置
 const defaultSettings = {
     configs: [], // 存储配置列表: [{name: string, url: string, key: string, model?: string}]
-    collapsedGroups: {} // 存储折叠状态: {groupName: boolean}
+    collapsedGroups: {}, // 存储折叠状态: {groupName: boolean}
+    quickFillEnabled: true, // 全局输入框小钥匙快速填写总开关
+    quickFillSingleOnly: false, // false=整套联动填写，true=仅填当前聚焦框
 };
 
 // 编辑状态
 let editingIndex = -1;
 // 从当前界面拉取或编辑已有配置时绑定的酒馆密钥ID（当无法读取明文时仍可切回原密钥）
 let pendingBoundSecret = null;
+// 全局输入框快速填写控制器实例
+let quickFillController = null;
 
 async function findExistingSecretIdByValue(key, value) {
     const secrets = Array.isArray(secret_state?.[key]) ? secret_state[key] : [];
@@ -193,6 +198,14 @@ function initSettings() {
         extension_settings[MODULE_NAME].collapsedGroups = {};
     }
 
+    // 确保全局小钥匙快速填写开关存在（默认开启）
+    if (extension_settings[MODULE_NAME].quickFillEnabled === undefined) {
+        extension_settings[MODULE_NAME].quickFillEnabled = true;
+    }
+    if (extension_settings[MODULE_NAME].quickFillSingleOnly === undefined) {
+        extension_settings[MODULE_NAME].quickFillSingleOnly = false;
+    }
+
     // 兼容旧配置结构
     for (const config of extension_settings[MODULE_NAME].configs) {
         if (!config || typeof config !== 'object') continue;
@@ -222,6 +235,26 @@ async function getCurrentApiConfig() {
     // 从secrets系统获取密钥
     const key = secret_state[SECRET_KEYS.CUSTOM] ? await findSecret(SECRET_KEYS.CUSTOM) : '';
     return { url, key };
+}
+
+// 尝试为仅绑定了酒馆 secretId 的配置解析明文密钥（供跨插件副 API 快速填入使用）
+async function resolveBoundSecretPlaintext(config) {
+    const normalized = normalizeSource(config?.source);
+    const secretKey = getSourceSecretKey(normalized, SECRET_KEYS, config?.vertexaiAuthMode);
+    if (!secretKey) return '';
+
+    const knownId =
+        (config?.secretIds && typeof config.secretIds === 'object' && config.secretIds[secretKey]) ||
+        (normalized === CHAT_COMPLETION_SOURCES.CUSTOM ? config?.secretId : null);
+
+    if (!knownId) return '';
+
+    if (!secret_state || Object.keys(secret_state).length === 0) {
+        await readSecretState();
+    }
+
+    const realValue = await findSecret(secretKey, knownId);
+    return typeof realValue === 'string' ? realValue.trim() : '';
 }
 
 // 应用配置到表单
@@ -943,6 +976,7 @@ function deleteConfig(index) {
 
 // 渲染配置列表
 function renderConfigList() {
+    quickFillController?.refresh();
     const container = $('#api-config-list');
     container.empty();
 
@@ -1092,7 +1126,7 @@ function cancelEditConfig() {
 // 创建UI
 async function createUI() {
     try {
-        // 直接使用内联HTML而不是模板文件
+        const qfEnabled = extension_settings[MODULE_NAME]?.quickFillEnabled !== false;
         const settingsHtml = `
             <div class="api_config_settings">
                 <div class="inline-drawer">
@@ -1103,6 +1137,9 @@ async function createUI() {
                                 <span class="api-config-version">v${EXTENSION_INFO.version}</span>
                             </div>
                             <div class="api-config-actions">
+                                <button id="api-config-quickfill-toggle" class="menu_button api-config-update-btn api-config-qf-toggle ${qfEnabled ? 'is-enabled' : 'is-disabled'}" title="全局输入框小钥匙快速填写：${qfEnabled ? '已开启（点击关闭）' : '已关闭（点击开启）'}">
+                                    <i class="fa-solid fa-key"></i>
+                                </button>
                                 <button id="api-config-update" class="menu_button api-config-update-btn" title="检查并更新扩展">
                                     <i class="fa-solid fa-download"></i>
                                 </button>
@@ -1282,6 +1319,27 @@ function bindEvents() {
         saveSettingsDebounced();
     });
 
+    // 切换全局小钥匙快速填写开关
+    $(document).on('click', '#api-config-quickfill-toggle', function(e) {
+        e.stopPropagation();
+        e.preventDefault();
+
+        const nextEnabled = extension_settings[MODULE_NAME].quickFillEnabled === false;
+        extension_settings[MODULE_NAME].quickFillEnabled = nextEnabled;
+        saveSettingsDebounced();
+
+        $(this)
+            .toggleClass('is-enabled', nextEnabled)
+            .toggleClass('is-disabled', !nextEnabled)
+            .attr('title', `全局输入框小钥匙快速填写：${nextEnabled ? '已开启（点击关闭）' : '已关闭（点击开启）'}`);
+
+        quickFillController?.setEnabled(nextEnabled);
+        toastr.info(
+            nextEnabled ? '已开启全局输入框小钥匙快速填写' : '已关闭全局输入框小钥匙快速填写',
+            'API配置管理器'
+        );
+    });
+
     // 更新扩展
     $(document).on('click', '#api-config-update', async function(e) {
         // 阻止事件冒泡，避免触发父元素的展开折叠
@@ -1347,6 +1405,13 @@ async function initExtension() {
     bindEvents();
     updateFormBySource($('#api-config-source').val());
     renderConfigList(); // 初始化时渲染配置列表
+
+    quickFillController = initGlobalQuickFill({
+        getConfigs: () => extension_settings[MODULE_NAME]?.configs || [],
+        getSettings: () => extension_settings[MODULE_NAME],
+        onSettingsChange: () => saveSettingsDebounced(),
+        resolveConfigSecret: (config) => resolveBoundSecretPlaintext(config),
+    });
 
     // 延迟检查更新（避免影响扩展加载速度）
     setTimeout(() => {

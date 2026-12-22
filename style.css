@@ -51,6 +51,15 @@
     transition: all 0.2s ease;
 }
 
+.api-config-qf-toggle.is-enabled {
+    color: var(--SmartThemeEmColor) !important;
+    border-color: var(--SmartThemeEmColor) !important;
+}
+
+.api-config-qf-toggle.is-disabled {
+    opacity: 0.45;
+}
+
 /* 按钮容器样式 - 确保横向布局 */
 .api_config_settings .button-container {
     display: flex !important;
@@ -522,4 +531,234 @@
         gap: 6px !important;
         justify-content: flex-start !important;
     }
+}
+
+/* ==================== 全局输入框悬浮小钥匙与快速填入面板 ==================== */
+#acm-quickfill-btn,
+#acm-quickfill-popover,
+#acm-quickfill-popover * {
+    box-sizing: border-box;
+}
+
+#acm-quickfill-btn {
+    position: fixed;
+    z-index: 30050;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.4));
+    background: var(--SmartThemeBotMesBlurTintColor, rgba(35, 35, 42, 0.92));
+    color: var(--SmartThemeEmColor, #60a5fa);
+    font-size: 11.5px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.88;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+    backdrop-filter: blur(6px);
+    transition: opacity 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+#acm-quickfill-btn:hover,
+#acm-quickfill-btn.is-open {
+    opacity: 1;
+    border-color: var(--SmartThemeEmColor, #60a5fa);
+    transform: scale(1.05);
+}
+
+#acm-quickfill-popover {
+    position: fixed;
+    z-index: 30051;
+    max-height: min(310px, 54vh);
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid var(--SmartThemeEmColor, var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.45)));
+    background: var(--SmartThemeBlurTintColor, rgba(24, 26, 32, 0.96));
+    color: var(--SmartThemeBodyColor, #e5e7eb);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+    backdrop-filter: blur(12px);
+    overflow: hidden;
+    font-size: 12px;
+}
+
+.acm-qf-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.25));
+    background: var(--SmartThemeBotMesBlurTintColor, rgba(0, 0, 0, 0.15));
+    flex-shrink: 0;
+}
+
+.acm-qf-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--SmartThemeEmColor, var(--SmartThemeBodyColor));
+    white-space: nowrap;
+}
+
+.acm-qf-mode-btn {
+    padding: 2px 7px;
+    margin: 0;
+    font-size: 10.5px;
+    line-height: 1.4;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.4));
+    background: var(--SmartThemeUserMesBlurTintColor, rgba(128, 128, 128, 0.15));
+    color: var(--SmartThemeBodyColor);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.acm-qf-mode-btn.is-linked {
+    border-color: var(--SmartThemeEmColor);
+    font-weight: 600;
+}
+
+.acm-qf-mode-btn:hover {
+    border-color: var(--SmartThemeEmColor);
+}
+
+.acm-qf-search-wrap {
+    padding: 5px 7px 3px;
+    flex-shrink: 0;
+}
+
+.acm-qf-search {
+    width: 100%;
+    height: 25px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    border-radius: 5px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.35));
+    background: var(--SmartThemeUserMesBlurTintColor, rgba(0, 0, 0, 0.15));
+    color: var(--SmartThemeBodyColor);
+    outline: none;
+}
+
+.acm-qf-search:focus {
+    border-color: var(--SmartThemeEmColor);
+}
+
+.acm-qf-list {
+    padding: 4px 6px 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.acm-qf-group-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--SmartThemeEmColor, var(--SmartThemeQuoteColor));
+    opacity: 0.85;
+    padding: 4px 3px 1px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.acm-qf-group-title:first-child {
+    padding-top: 1px;
+}
+
+.acm-qf-group-title span {
+    font-weight: normal;
+    opacity: 0.7;
+}
+
+.acm-qf-item {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 8px;
+    margin: 0;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.28));
+    background: var(--SmartThemeUserMesBlurTintColor, rgba(128, 128, 128, 0.1));
+    color: var(--SmartThemeBodyColor);
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.acm-qf-item:hover {
+    border-color: var(--SmartThemeEmColor);
+    background: var(--SmartThemeBotMesBlurTintColor, rgba(128, 128, 128, 0.2));
+}
+
+.acm-qf-item-makersuite {
+    border-left: 3px solid var(--SmartThemeEmColor);
+}
+
+.acm-qf-item-vertexai {
+    border-left: 3px solid var(--SmartThemeQuoteColor, var(--SmartThemeEmColor));
+}
+
+.acm-qf-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+}
+
+.acm-qf-item-name {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.acm-qf-item-caps {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
+.acm-qf-cap {
+    font-size: 9.5px;
+    line-height: 1.25;
+    padding: 0 4px;
+    border-radius: 3px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(128, 128, 128, 0.3));
+    color: var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor));
+    opacity: 0.85;
+}
+
+.acm-qf-item-sub {
+    font-size: 10.5px;
+    line-height: 1.25;
+    color: var(--SmartThemeQuoteColor, var(--SmartThemeBodyColor));
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.acm-qf-empty {
+    padding: 14px 8px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--SmartThemeQuoteColor);
+    opacity: 0.75;
+    font-style: italic;
 }
