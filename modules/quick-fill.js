@@ -1,4 +1,5 @@
 // 全局 API 输入框悬浮小钥匙与智能联动快速填写模块
+// 支持：主文档、高层级第三方弹窗、Open Shadow DOM、同源 iframe（如酒馆助手/前端脚本面板）
 import {
     CHAT_COMPLETION_SOURCES,
     normalizeSource,
@@ -16,7 +17,7 @@ const ROLE_LABELS = {
     [FIELD_ROLES.MODEL]: '模型',
 };
 
-// 明确排除的酒馆非 API 输入框 ID 或选择器
+// 明确排除的酒馆自身非 API 输入框 ID
 const EXCLUDED_IDS = new Set([
     'send_textarea',
     'character_name_pole',
@@ -35,7 +36,6 @@ const EXCLUDED_CLOSEST_SELECTOR = [
     '#acm-quickfill-popover',
     '#acm-quickfill-btn',
     '#send_form',
-    '#chat',
 ].join(', ');
 
 const ALLOWED_INPUT_TYPES = new Set([
@@ -46,21 +46,28 @@ const ALLOWED_INPUT_TYPES = new Set([
     '',
 ]);
 
-// 负向特征词（头像、图片、语音、背景、角色搜索等非 LLM API 字段）
-const MEDIA_OR_IRRELEVANT_RE = /\b(avatar|image|img|icon|pic|photo|bg|background|wallpaper|music|audio|sound|voice_id|speaker|regex|lorebook|world_info|character_search|chat_search|tag_search)\b|(头像|图片|背景|壁纸|音效|音色|正则|世界书|搜索角色|搜索聊天)/i;
+// 明确排除的模型采样参数/名称框（防止“最大 token”、“温度”、“渠道名”误匹配）
+const NON_API_PARAM_RE = /(max[-_\s]*output[-_\s]*tokens?|max[-_\s]*tokens?|token[-_\s]*(limit|budget|count|num|size)|context[-_\s]*(length|size|window)|temperature|top[-_]?p|top[-_]?k|presence[-_]?penalty|frequency[-_]?penalty|timeout|渠道名|配置名|方案名|预设名|最大\s*token|输出\s*token|输入\s*token|上下文|温度|创意度|超时|思考强度)/i;
 
-// 各类字段语义特征
-const KEY_STRONG_RE = /\b(api[-_]?key|apikey|secret[-_]?key|access[-_]?token|auth[-_]?token|bearer|proxy[-_]?password|proxy[-_]?key|service[-_]?account|llm[-_]?key|openai[-_]?key|claude[-_]?key|gemini[-_]?key)\b|(sk-[a-z0-9]{4,}|api\s*密钥|api\s*秘钥|接口密钥|反代密码|服务账号|访问令牌)/i;
-const KEY_WORD_RE = /\b(key|token|secret|password|credential)\b|(密钥|秘钥|令牌|密码|凭证)/i;
+// 仅用于排除泛 URL 框里的头像/壁纸资源地址（绝不拦截明确的 API/Base URL）
+const ASSET_URL_ONLY_RE = /(avatar[-_]?url|wallpaper|background[-_]?image|头像地址|壁纸地址|背景图片|封面地址)/i;
 
-const URL_STRONG_RE = /\b(api[-_]?url|base[-_]?url|custom[-_]?url|proxy[-_]?url|reverse[-_]?proxy|server[-_]?url|llm[-_]?url|openai[-_]?url|endpoint|api[-_]?host|api[-_]?base|v1\/chat)\b|(https?:\/\/|反代地址|反代url|接口地址|api\s*地址|端点|请求地址|代理地址|服务地址|base\s*url)/i;
-const URL_WORD_RE = /\b(url|proxy|host|address|server)\b|(地址|反代|代理|域名)/i;
+// 各类字段强语义特征
+const KEY_STRONG_RE = /(api[-_\s]*key|apikey|secret[-_\s]*key|access[-_\s]*token|auth[-_\s]*token|bearer|proxy[-_\s]*password|proxy[-_\s]*key|service[-_\s]*account|llm[-_\s]*key|openai[-_\s]*key|claude[-_\s]*key|gemini[-_\s]*key|\bsk-[a-z0-9]{3,}|api\s*密钥|api\s*秘钥|接口密钥|代理密码|反代密码|服务账号|访问令牌)/i;
+const KEY_WORD_RE = /(\bkey\b|\bsecret\b|\bpassword\b|\bcredential\b|密钥|秘钥|令牌|密码|凭证)/i;
 
-const MODEL_STRONG_RE = /\b(model[-_]?id|model[-_]?name|custom[-_]?model|llm[-_]?model|chat[-_]?model|api[-_]?model|openai[-_]?model|claude[-_]?model|gemini[-_]?model|target[-_]?model|sub[-_]?model|summary[-_]?model)\b|(gpt-\d|claude-\d|gemini-\d|首选模型|模型名称|模型\s*id|自定义模型|选用模型)/i;
-const MODEL_WORD_RE = /\b(model)\b|(模型)/i;
-const SELECT_NON_MODEL_RE = /\b(source|provider|mode|type|platform|adapter|format|preset|profile|auth|region)\b|(来源|渠道|供应商|模式|类型|平台|预设|认证|区域)/i;
+const URL_STRONG_RE = /(api[-_\s]*url|base[-_\s]*url|baseurl|custom[-_\s]*url|proxy[-_\s]*url|reverse[-_\s]*proxy|server[-_\s]*url|llm[-_\s]*url|openai[-_\s]*url|endpoint|api[-_\s]*host|api[-_\s]*base|https?:\/\/|\/v1\b|反代地址|反代\s*url|接口地址|api\s*地址|端点|请求地址|代理地址|服务地址)/i;
+const URL_WORD_RE = /(\burl\b|\bproxy\b|\bhost\b|\bendpoint\b|地址|反代|代理|域名)/i;
 
-const API_CONTEXT_RE = /\b(api|llm|openai|claude|anthropic|gemini|vertex|makersuite|deepseek|ollama|openrouter|groq|siliconflow|chat[-_]?completion|endpoint|proxy|model|token|sub[-_]?api|secondary[-_]?api)\b|(副\s*api|辅助\s*api|自定义\s*api|接口|反代|模型|密钥|总结|翻译|记忆|连接)/i;
+const MODEL_STRONG_RE = /(model[-_\s]*id|model[-_\s]*name|modelname|custom[-_\s]*model|llm[-_\s]*model|chat[-_\s]*model|api[-_\s]*model|openai[-_\s]*model|claude[-_\s]*model|gemini[-_\s]*model|target[-_\s]*model|sub[-_\s]*model|summary[-_\s]*model|gpt-\d|claude-\d|gemini-\d|首选模型|模型名|模型名称|模型\s*id|自定义模型|选用模型)/i;
+const MODEL_WORD_RE = /(\bmodel\b|模型)/i;
+const SELECT_NON_MODEL_RE = /(\bsource\b|\bprovider\b|\bmode\b|\btype\b|\bplatform\b|\badapter\b|\bformat\b|\bpreset\b|\bprofile\b|\bauth\b|\bregion\b|thinking|effort|来源|渠道|供应商|模式|类型|平台|预设|认证|区域|思考|通道)/i;
+
+const API_CONTEXT_RE = /(api|llm|openai|claude|anthropic|gemini|vertex|makersuite|deepseek|ollama|openrouter|groq|siliconflow|chat[-_\s]*completion|endpoint|base[-_\s]*url|proxy|model|sub[-_\s]*api|secondary[-_\s]*api|渠道|副\s*api|辅助\s*api|自定义\s*api|接口|反代|模型|密钥|总结|翻译|记忆|写词|生图|连接)/i;
+
+function isElementNode(node) {
+    return Boolean(node && typeof node === 'object' && node.nodeType === 1 && typeof node.tagName === 'string');
+}
 
 function escapeHtml(str) {
     return String(str ?? '')
@@ -71,9 +78,60 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function getElementWindow(el) {
+    return el?.ownerDocument?.defaultView || window;
+}
+
+/**
+ * 计算元素相对于顶层主窗口视口的绝对矩形（自动穿透同源/嵌套 iframe 累加偏移）
+ */
+function getViewportRect(el) {
+    if (!isElementNode(el)) {
+        return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    }
+    const r = el.getBoundingClientRect();
+    let left = r.left;
+    let top = r.top;
+    let curWin = getElementWindow(el);
+
+    while (curWin && curWin !== window) {
+        let frameEl = null;
+        try {
+            frameEl = curWin.frameElement;
+        } catch {
+            break;
+        }
+        if (!frameEl) break;
+
+        const parentWin = curWin.parent || window;
+        const frameRect = frameEl.getBoundingClientRect();
+        const frameStyle = parentWin.getComputedStyle(frameEl);
+        const borderLeft = parseFloat(frameStyle.borderLeftWidth) || 0;
+        const borderTop = parseFloat(frameStyle.borderTopWidth) || 0;
+        const padLeft = parseFloat(frameStyle.paddingLeft) || 0;
+        const padTop = parseFloat(frameStyle.paddingTop) || 0;
+
+        left += frameRect.left + borderLeft + padLeft;
+        top += frameRect.top + borderTop + padTop;
+
+        if (parentWin === curWin) break;
+        curWin = parentWin;
+    }
+
+    return {
+        left,
+        top,
+        right: left + r.width,
+        bottom: top + r.height,
+        width: r.width,
+        height: r.height,
+    };
+}
+
 function isElementVisible(el) {
-    if (!el || !el.isConnected) return false;
-    const style = window.getComputedStyle(el);
+    if (!isElementNode(el) || !el.isConnected) return false;
+    const win = getElementWindow(el);
+    const style = win.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
         return false;
     }
@@ -81,14 +139,39 @@ function isElementVisible(el) {
     return rect.width > 24 && rect.height > 12;
 }
 
-function getDirectSignalText(el) {
+function getDeepActiveElement(doc = document) {
+    let active = doc?.activeElement || null;
+    while (active) {
+        if (active.shadowRoot?.activeElement) {
+            active = active.shadowRoot.activeElement;
+            continue;
+        }
+        if (active.tagName === 'IFRAME') {
+            try {
+                const innerActive = active.contentDocument?.activeElement;
+                if (innerActive) {
+                    active = innerActive;
+                    continue;
+                }
+            } catch {
+                // 跨域 iframe 忽略
+            }
+        }
+        break;
+    }
+    return active;
+}
+
+/**
+ * 提取控件自身属性文本（不含 className，避免 Tailwind 的 bg-* / icon-* 等样式类名干扰语义）
+ */
+function getDirectAttrText(el) {
     const parts = [
         el.id,
         el.name,
         el.getAttribute('placeholder'),
         el.getAttribute('aria-label'),
         el.getAttribute('title'),
-        el.className,
     ];
 
     if (el.dataset) {
@@ -100,7 +183,11 @@ function getDirectSignalText(el) {
     return parts.filter(Boolean).join(' ');
 }
 
+/**
+ * 提取控件关联或相邻的标题/标签文本（兼容输入框右侧带“显示/眼睛/刷新/拉取列表”按钮的嵌套行结构）
+ */
 function getNearbyLabelText(el) {
+    const doc = el.ownerDocument || document;
     const texts = [];
 
     if (el.labels && el.labels.length > 0) {
@@ -112,32 +199,41 @@ function getNearbyLabelText(el) {
     if (el.id) {
         try {
             const escapedId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id.replace(/"/g, '\\"');
-            const forLabel = document.querySelector(`label[for="${escapedId}"]`);
+            const root = el.getRootNode && el.getRootNode() !== doc ? el.getRootNode() : doc;
+            const forLabel = root.querySelector?.(`label[for="${escapedId}"]`);
             if (forLabel?.textContent) texts.push(forLabel.textContent.trim());
         } catch {
             // 忽略非法选择器
         }
     }
 
-    const parentLabel = el.closest('label');
+    const parentLabel = el.closest?.('label');
     if (parentLabel) {
         const clone = parentLabel.cloneNode(true);
         clone.querySelectorAll('input, select, textarea, button').forEach(n => n.remove());
         const t = clone.textContent?.trim();
-        if (t && t.length <= 60) texts.push(t);
+        if (t && t.length <= 80) texts.push(t);
     }
 
-    // 检查紧邻的前置标题/标签节点
-    let prev = el.previousElementSibling;
-    if (!prev && el.parentElement) {
-        const parentPrev = el.parentElement.previousElementSibling;
-        if (parentPrev && parentPrev.children.length <= 2) {
-            prev = parentPrev;
+    // 向上最多穿透 7 层单输入框包裹容器（兼容右侧带按钮的 input-row 以及 Element Plus / Naive UI 等多层包装组件）
+    let probe = el;
+    for (let level = 0; level < 7 && probe; level++) {
+        const prev = probe.previousElementSibling;
+        if (prev && /^(LABEL|SPAN|DIV|B|STRONG|SMALL|P|H[1-6])$/.test(prev.tagName)) {
+            // 前置节点本身不应包含其他输入框
+            if (!prev.querySelector('input, textarea, select')) {
+                const t = prev.textContent?.trim();
+                if (t && t.length <= 80) {
+                    texts.push(t);
+                    break;
+                }
+            }
         }
-    }
-    if (prev && /^(LABEL|SPAN|DIV|B|STRONG|SMALL|P|H[1-6])$/.test(prev.tagName)) {
-        const t = prev.textContent?.trim();
-        if (t && t.length <= 60) texts.push(t);
+        const parent = probe.parentElement;
+        if (!parent) break;
+        const inputCountInParent = parent.querySelectorAll('input, textarea, select').length;
+        if (inputCountInParent > 1) break;
+        probe = parent;
     }
 
     return texts.join(' ');
@@ -148,15 +244,15 @@ function getContainerContextText(el) {
     let cur = el.parentElement;
     let depth = 0;
 
-    while (cur && cur !== document.body && depth < 4) {
+    while (cur && depth < 5) {
         if (cur.id) chunks.push(cur.id);
         if (typeof cur.className === 'string' && cur.className) chunks.push(cur.className);
-        const heading = cur.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > legend, :scope > .inline-drawer-header');
+        const heading = cur.querySelector?.(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > legend, :scope > header, :scope > .inline-drawer-header, :scope > [class*="title"], :scope > [class*="header"]');
         if (heading?.textContent) {
             const ht = heading.textContent.trim();
-            if (ht.length <= 60) chunks.push(ht);
+            if (ht && ht.length <= 80) chunks.push(ht);
         }
-        cur = cur.parentElement;
+        cur = cur.parentElement || (cur.getRootNode?.()?.host ?? null);
         depth++;
     }
 
@@ -165,15 +261,15 @@ function getContainerContextText(el) {
 
 /**
  * 识别目标表单控件属于哪类 API 字段：'url' | 'key' | 'model' | null
- * allowSelect: 整套联动填充时允许匹配相邻的模型 <select>，聚焦触发小钥匙时仅针对文本输入控件
  */
 export function detectFieldRole(el, { allowSelect = false } = {}) {
-    if (!el || !(el instanceof HTMLElement)) return null;
+    if (!isElementNode(el)) return null;
     if (el.disabled || el.readOnly) return null;
     if (el.id && EXCLUDED_IDS.has(el.id)) return null;
-    if (el.closest(EXCLUDED_CLOSEST_SELECTOR)) return null;
+    if (el.closest?.(EXCLUDED_CLOSEST_SELECTOR)) return null;
+    if (el.classList?.contains('mes_edit_textarea')) return null;
 
-    const tag = el.tagName;
+    const tag = el.tagName.toUpperCase();
     const isSelect = tag === 'SELECT';
     const isTextarea = tag === 'TEXTAREA';
     const isInput = tag === 'INPUT';
@@ -185,17 +281,21 @@ export function detectFieldRole(el, { allowSelect = false } = {}) {
         if (!ALLOWED_INPUT_TYPES.has(type)) return null;
     }
 
-    // 排除多行大段提示词/正文编辑框（但允许短小的密钥/JSON/URL 文本框）
+    // 排除多行大段提示词/模板正文编辑框（>4 行或高度明显为多行编辑器）
     if (isTextarea) {
         const rows = Number(el.getAttribute('rows') || 0);
-        if (rows > 5) return null;
+        if (rows > 4) return null;
+        const rect = el.getBoundingClientRect();
+        if (rect.height > 110) return null;
     }
 
-    const directText = getDirectSignalText(el);
+    const directText = getDirectAttrText(el);
     const labelText = getNearbyLabelText(el);
+    const currentVal = typeof el.value === 'string' && el.value.length <= 160 ? el.value.trim() : '';
     const fieldText = `${directText} ${labelText}`.trim();
 
-    if (MEDIA_OR_IRRELEVANT_RE.test(fieldText)) {
+    // 排除温度、最大 Token、超时、渠道名等非填充参数框
+    if (NON_API_PARAM_RE.test(labelText) || NON_API_PARAM_RE.test(directText)) {
         return null;
     }
 
@@ -209,27 +309,38 @@ export function detectFieldRole(el, { allowSelect = false } = {}) {
     }
 
     const isPassword = isInput && (el.getAttribute('type') || '').toLowerCase() === 'password';
-    const contextText = getContainerContextText(el);
-    const hasApiContext = API_CONTEXT_RE.test(fieldText) || API_CONTEXT_RE.test(contextText);
 
-    // 1. 强特征优先匹配
-    if (URL_STRONG_RE.test(fieldText)) return FIELD_ROLES.URL;
-    if (KEY_STRONG_RE.test(fieldText)) return FIELD_ROLES.KEY;
-    if (MODEL_STRONG_RE.test(fieldText)) return FIELD_ROLES.MODEL;
+    // 1. 强特征优先匹配（不受外部类名干扰）
+    if (URL_STRONG_RE.test(fieldText) || /^https?:\/\/.+\/v1\b/i.test(currentVal)) {
+        return FIELD_ROLES.URL;
+    }
+    if (KEY_STRONG_RE.test(fieldText)) {
+        return FIELD_ROLES.KEY;
+    }
+    if (MODEL_STRONG_RE.test(fieldText)) {
+        return FIELD_ROLES.MODEL;
+    }
 
-    // 2. 密码框在酒馆与扩展设置中几乎均为 API Key 或反代密码
+    // 2. 密码框在酒馆与第三方扩展中几乎均为 API Key / 代理密码
     if (isPassword) {
         return FIELD_ROLES.KEY;
     }
 
-    // 3. 结合上下文的通用词匹配
-    if (URL_WORD_RE.test(fieldText) && (hasApiContext || (isInput && (el.getAttribute('type') || '').toLowerCase() === 'url'))) {
-        return FIELD_ROLES.URL;
+    // 3. 结合面板上下文的通用词匹配
+    const contextText = getContainerContextText(el);
+    const hasApiContext = API_CONTEXT_RE.test(fieldText) || API_CONTEXT_RE.test(contextText);
+
+    if (URL_WORD_RE.test(fieldText) && !ASSET_URL_ONLY_RE.test(fieldText)) {
+        if (hasApiContext || (isInput && (el.getAttribute('type') || '').toLowerCase() === 'url') || /^https?:\/\//i.test(currentVal)) {
+            return FIELD_ROLES.URL;
+        }
     }
+
     if (KEY_WORD_RE.test(fieldText) && hasApiContext) {
         return FIELD_ROLES.KEY;
     }
-    if (MODEL_WORD_RE.test(fieldText) && (hasApiContext || MODEL_WORD_RE.test(directText) || MODEL_WORD_RE.test(labelText))) {
+
+    if (MODEL_WORD_RE.test(fieldText) && (hasApiContext || MODEL_WORD_RE.test(labelText) || MODEL_WORD_RE.test(directText))) {
         return FIELD_ROLES.MODEL;
     }
 
@@ -237,13 +348,16 @@ export function detectFieldRole(el, { allowSelect = false } = {}) {
 }
 
 /**
- * 兼容原生 JS / jQuery / Vue v-model / React 受控组件的赋值与事件派发
+ * 兼容主窗口及同源 iframe 内的原生 JS / jQuery / Vue v-model / React 受控组件赋值
  */
 function setNativeFieldValue(el, value) {
-    if (!el || value === undefined || value === null) return false;
+    if (!isElementNode(el) || value === undefined || value === null) return false;
     const strVal = String(value);
+    const win = getElementWindow(el);
+    const EventCtor = win.Event || Event;
+    const tag = el.tagName.toUpperCase();
 
-    if (el.tagName === 'SELECT') {
+    if (tag === 'SELECT') {
         const options = Array.from(el.options || []);
         let matched = options.find(opt => opt.value === strVal);
         if (!matched) {
@@ -252,21 +366,22 @@ function setNativeFieldValue(el, value) {
         if (matched) {
             el.value = matched.value;
         } else {
-            const injected = document.createElement('option');
+            const doc = el.ownerDocument || document;
+            const injected = doc.createElement('option');
             injected.value = strVal;
             injected.textContent = strVal;
             el.appendChild(injected);
             el.value = strVal;
         }
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new EventCtor('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new EventCtor('change', { bubbles: true, composed: true }));
         return true;
     }
 
-    const proto = el instanceof HTMLTextAreaElement
-        ? window.HTMLTextAreaElement.prototype
-        : window.HTMLInputElement.prototype;
-    const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    const proto = tag === 'TEXTAREA'
+        ? win.HTMLTextAreaElement?.prototype
+        : win.HTMLInputElement?.prototype;
+    const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
 
     if (nativeSetter) {
         nativeSetter.call(el, strVal);
@@ -274,18 +389,18 @@ function setNativeFieldValue(el, value) {
         el.value = strVal;
     }
 
-    // 兼容 React 内部 _valueTracker，确保受控输入框触发 onChange
+    // 重置 React 内部 _valueTracker，确保受控组件感知变化
     if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {
         el._valueTracker.setValue('');
     }
 
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new EventCtor('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new EventCtor('change', { bubbles: true, composed: true }));
     return true;
 }
 
 /**
- * 查找当前输入框所属的最小插件/弹窗 API 配置分组容器，用于整套联动查找相邻的 URL / Key / Model 框
+ * 查找当前输入框所属的最小插件/弹窗分组容器，用于整套联动填入相邻的 URL / Key / Model
  */
 function findSiblingApiFields(anchorEl, anchorRole) {
     const result = {
@@ -297,20 +412,24 @@ function findSiblingApiFields(anchorEl, anchorRole) {
         result[anchorRole] = anchorEl;
     }
 
-    const boundarySelector = '#extensions_settings, #extensions_settings2, #right-nav-panel, #left-nav-panel, body';
-    let cur = anchorEl.parentElement;
+    const boundarySelector = '#extensions_settings, #extensions_settings2, #right-nav-panel, #left-nav-panel';
+    let cur = anchorEl.parentElement || (anchorEl.getRootNode?.() !== anchorEl.ownerDocument ? anchorEl.getRootNode() : null);
     let bestCandidates = null;
     let depth = 0;
 
-    while (cur && depth < 7) {
-        if (cur.matches(boundarySelector)) break;
+    while (cur && depth < 8) {
+        if (isElementNode(cur) && (cur.tagName.toUpperCase() === 'BODY' || cur.matches?.(boundarySelector))) {
+            // 如果整个 iframe body 就是单个插件弹窗（控件数不多），允许检查一次再停
+            if (cur.ownerDocument === document || cur.querySelectorAll('input, textarea, select').length > 24) {
+                break;
+            }
+        }
 
-        const controls = Array.from(cur.querySelectorAll('input, textarea, select')).filter(
-            node => isElementVisible(node) && !node.closest(EXCLUDED_CLOSEST_SELECTOR)
+        const controls = Array.from(cur.querySelectorAll?.('input, textarea, select') || []).filter(
+            node => isElementVisible(node) && !node.closest?.(EXCLUDED_CLOSEST_SELECTOR)
         );
 
-        // 若容器内控件过多，说明已越界到包含多个无关模块的父级面板
-        if (controls.length > 28) break;
+        if (controls.length > 30) break;
 
         const roleBuckets = {
             [FIELD_ROLES.URL]: [],
@@ -327,7 +446,6 @@ function findSiblingApiFields(anchorEl, anchorRole) {
             }
         }
 
-        // 若单一角色出现超过 2 个输入框，说明已经跨进多组 API 面板，停止向上合并
         if (
             roleBuckets[FIELD_ROLES.URL].length > 2 ||
             roleBuckets[FIELD_ROLES.KEY].length > 2 ||
@@ -339,16 +457,19 @@ function findSiblingApiFields(anchorEl, anchorRole) {
         const distinctRolesCount = Object.values(roleBuckets).filter(arr => arr.length > 0).length;
         if (distinctRolesCount >= 2) {
             bestCandidates = { controls, roleBuckets };
-            // 已凑齐 URL + Key + Model 三件套时直接锁定该最小容器
             if (distinctRolesCount === 3) break;
         }
 
-        // 遇到独立弹窗或抽屉内容边界时停止继续上探
-        if (cur.matches('dialog, form, .inline-drawer-content, .popup-content')) {
+        if (isElementNode(cur) && cur.matches?.('dialog, form, .inline-drawer-content, .popup-content, [role="dialog"], body')) {
             break;
         }
 
-        cur = cur.parentElement;
+        if (cur.parentElement) {
+            cur = cur.parentElement;
+        } else {
+            const root = cur.getRootNode?.();
+            cur = (root && root !== cur && root !== anchorEl.ownerDocument) ? root : null;
+        }
         depth++;
     }
 
@@ -362,10 +483,9 @@ function findSiblingApiFields(anchorEl, anchorRole) {
         const candidates = roleBuckets[role];
         if (!candidates || candidates.length === 0) continue;
 
-        // 若同角色有 2 个候选（例如既有模型下拉框又有自定义模型输入框），优先选原生文本输入框且距离当前框最近的控件
         candidates.sort((a, b) => {
-            const aIsText = a.tagName !== 'SELECT' ? 0 : 1;
-            const bIsText = b.tagName !== 'SELECT' ? 0 : 1;
+            const aIsText = a.tagName.toUpperCase() !== 'SELECT' ? 0 : 1;
+            const bIsText = b.tagName.toUpperCase() !== 'SELECT' ? 0 : 1;
             if (aIsText !== bIsText) return aIsText - bIsText;
             const distA = Math.abs(controls.indexOf(a) - anchorIdx);
             const distB = Math.abs(controls.indexOf(b) - anchorIdx);
@@ -395,6 +515,35 @@ function applyFixedPositionWithCompensation(el, desiredLeft, desiredTop) {
 }
 
 /**
+ * 检测输入框内部右侧是否已悬浮了“眼睛/清空”按钮，若有则将小钥匙自动左移避让
+ */
+function computeRightInsetAvoidOverlap(inputEl, inputViewportRect) {
+    const baseInset = inputViewportRect.width >= 110 ? 6 : 2;
+    const parent = inputEl.parentElement;
+    if (!parent) return baseInset;
+
+    let maxInset = baseInset;
+    const siblings = Array.from(parent.children).filter(
+        ch => ch !== inputEl && ch.id !== 'acm-quickfill-btn' && isElementVisible(ch)
+    );
+
+    for (const sib of siblings) {
+        const sr = getViewportRect(sib);
+        // 判断该兄弟元素是否覆盖在输入框内部的右半侧（而不是摆在输入框外部右侧）
+        const overlapsVertically = sr.bottom > inputViewportRect.top + 2 && sr.top < inputViewportRect.bottom - 2;
+        const isInsideRightEdge = sr.left >= inputViewportRect.right - 64 && sr.right <= inputViewportRect.right + 4 && sr.width <= 48;
+        if (overlapsVertically && isInsideRightEdge) {
+            const neededInset = Math.ceil(inputViewportRect.right - sr.left) + 4;
+            if (neededInset > maxInset) {
+                maxInset = neededInset;
+            }
+        }
+    }
+
+    return Math.min(maxInset, Math.max(baseInset, Math.floor(inputViewportRect.width * 0.45)));
+}
+
+/**
  * 初始化全局悬浮小钥匙快速填写控制器
  */
 export function initGlobalQuickFill({
@@ -410,13 +559,15 @@ export function initGlobalQuickFill({
     let blurTimer = null;
     let rafId = null;
 
-    // 创建全局唯一的小钥匙悬浮按钮与方案下拉面板
+    const boundShadowRoots = new WeakSet();
+
+    // 创建全局唯一的小钥匙悬浮按钮与方案下拉面板（使用内联 SVG 避免第三方弹窗重置 font-family 导致图标空白）
     const keyBtn = document.createElement('button');
     keyBtn.id = 'acm-quickfill-btn';
     keyBtn.type = 'button';
     keyBtn.title = '快速填入已保存的 API 方案';
     keyBtn.setAttribute('aria-label', '快速填入 API 方案');
-    keyBtn.innerHTML = '<i class="fa-solid fa-key"></i>';
+    keyBtn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="m21 2-9.6 9.6"></path><path d="m15.5 7.5 3 3L22 7l-3-3"></path></svg>';
     keyBtn.style.display = 'none';
 
     const popover = document.createElement('div');
@@ -436,14 +587,31 @@ export function initGlobalQuickFill({
         return Boolean(settings?.quickFillSingleOnly);
     }
 
-    function ensureHostContainer(targetEl) {
-        // 若输入框位于原生 <dialog open> 顶层模态框内，需将浮动节点挂入该 dialog 才能显示在顶层之上
-        const topDialog = targetEl?.closest?.('dialog[open]');
-        const host = topDialog || document.body;
-        if (keyBtn.parentElement !== host) {
-            host.appendChild(keyBtn);
+    function resolveTopHostContainer(targetEl) {
+        // 若目标在 iframe 内，先找到主文档里包裹它的 iframe 节点，再看是否在顶层 <dialog open> 内
+        let topAnchor = targetEl;
+        let curWin = getElementWindow(targetEl);
+        while (curWin && curWin !== window) {
+            try {
+                if (curWin.frameElement) {
+                    topAnchor = curWin.frameElement;
+                    curWin = curWin.parent;
+                } else {
+                    break;
+                }
+            } catch {
+                break;
+            }
         }
-        if (popover.parentElement !== host) {
+
+        const topDialog = topAnchor?.ownerDocument === document
+            ? topAnchor.closest?.('dialog[open]')
+            : null;
+        const host = topDialog || document.body;
+
+        // 确保节点位于 host 末尾，始终压过后续动态挂载的同级全屏遮罩层
+        if (keyBtn.parentElement !== host || popover.parentElement !== host || popover.nextElementSibling !== null) {
+            host.appendChild(keyBtn);
             host.appendChild(popover);
         }
     }
@@ -471,13 +639,12 @@ export function initGlobalQuickFill({
             return;
         }
 
-        ensureHostContainer(activeInput);
+        resolveTopHostContainer(activeInput);
 
-        const rect = activeInput.getBoundingClientRect();
+        const rect = getViewportRect(activeInput);
         const vw = window.innerWidth || document.documentElement.clientWidth;
         const vh = window.innerHeight || document.documentElement.clientHeight;
 
-        // 视口外不可见时暂隐
         if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) {
             keyBtn.style.display = 'none';
             if (isPopoverOpen) closePopover();
@@ -486,7 +653,7 @@ export function initGlobalQuickFill({
 
         keyBtn.style.display = 'inline-flex';
         const btnSize = 24;
-        const insetRight = rect.width >= 110 ? 6 : 2;
+        const insetRight = computeRightInsetAvoidOverlap(activeInput, rect);
         const btnLeft = Math.min(vw - btnSize - 4, Math.max(4, rect.right - btnSize - insetRight));
         const btnTop = rect.top + (rect.height - btnSize) / 2;
         applyFixedPositionWithCompensation(keyBtn, btnLeft, btnTop);
@@ -637,7 +804,6 @@ export function initGlobalQuickFill({
         let { url, key, model } = extractConfigFillValues(config);
         let secretBlocked = false;
 
-        // 若没有明文 key 但绑定了酒馆 secretId，尝试动态读取明文
         if (!key && hasBoundSecret(config) && typeof resolveConfigSecret === 'function') {
             try {
                 const resolved = await resolveConfigSecret(config);
@@ -685,7 +851,6 @@ export function initGlobalQuickFill({
                 }
             }
 
-            // 兜底：若当前框角色对应的值为空且一个字段都没填上，给出明确提示
             if (filledLabels.length === 0) {
                 if (secretBlocked) {
                     toastr.warning('该方案的密钥受酒馆保护无法读取明文，且无其他可填字段', 'API配置管理器');
@@ -727,11 +892,29 @@ export function initGlobalQuickFill({
         positionFloatingElements();
     }
 
-    // 聚焦或点击合格的 API 输入框时浮现小钥匙（方案 1A）
-    document.addEventListener('focusin', (e) => {
-        const target = e.target;
-        if (!(target instanceof HTMLElement)) return;
-        if (target.closest('#acm-quickfill-popover, #acm-quickfill-btn')) return;
+    function extractRealEventTarget(e) {
+        if (typeof e.composedPath === 'function') {
+            const path = e.composedPath();
+            if (path && path.length > 0 && isElementNode(path[0])) {
+                return path[0];
+            }
+        }
+        return isElementNode(e.target) ? e.target : null;
+    }
+
+    function handleFocusIn(e) {
+        const target = extractRealEventTarget(e);
+        if (!target) return;
+        if (target === keyBtn || keyBtn.contains(target) || popover.contains(target)) return;
+
+        // 若目标位于 Open ShadowRoot 内，顺带监听该 ShadowRoot 内部滚动
+        const root = target.getRootNode?.();
+        if (root && root.host && !boundShadowRoots.has(root)) {
+            boundShadowRoots.add(root);
+            root.addEventListener('scroll', () => {
+                if (activeInput) scheduleReposition();
+            }, true);
+        }
 
         const role = detectFieldRole(target, { allowSelect: false });
         if (role) {
@@ -739,64 +922,194 @@ export function initGlobalQuickFill({
         } else if (!isPopoverOpen) {
             hideAll();
         }
-    }, true);
+    }
 
-    document.addEventListener('click', (e) => {
-        const target = e.target;
-        if (!(target instanceof HTMLElement)) return;
-        if (target.closest('#acm-quickfill-popover, #acm-quickfill-btn')) return;
+    function handleClick(e) {
+        const target = extractRealEventTarget(e);
+        if (!target) return;
+        if (target === keyBtn || keyBtn.contains(target) || popover.contains(target)) return;
 
-        if (document.activeElement === target) {
-            const role = detectFieldRole(target, { allowSelect: false });
-            if (role) {
-                activateForInput(target);
-            }
+        const role = detectFieldRole(target, { allowSelect: false });
+        if (role) {
+            activateForInput(target);
         }
-    }, true);
+    }
 
-    document.addEventListener('focusout', () => {
+    function handleFocusOut() {
         if (blurTimer) clearTimeout(blurTimer);
         blurTimer = setTimeout(() => {
-            const focused = document.activeElement;
-            if (focused && (focused === activeInput || focused.closest?.('#acm-quickfill-popover, #acm-quickfill-btn'))) {
+            const focused = getDeepActiveElement(document);
+            if (
+                focused &&
+                (focused === activeInput || keyBtn.contains(focused) || popover.contains(focused))
+            ) {
                 return;
             }
             if (!isPopoverOpen) {
                 hideAll();
             }
-        }, 160);
-    }, true);
+        }, 180);
+    }
 
-    // 点击空白处关闭下拉与小钥匙
-    document.addEventListener('pointerdown', (e) => {
+    function handlePointerDownOutside(e) {
         if (!activeInput && !isPopoverOpen) return;
-        const target = e.target;
-        if (!(target instanceof Node)) return;
+        const target = extractRealEventTarget(e);
+        if (!target) return;
 
-        if (keyBtn.contains(target) || popover.contains(target) || activeInput?.contains(target)) {
+        // 若点击在某个同源 iframe 容器上，顺带确保该 iframe 内部已挂载监听
+        if (target.tagName.toUpperCase() === 'IFRAME') {
+            tryBindIframe(target);
+            return;
+        }
+
+        if (
+            target === keyBtn ||
+            keyBtn.contains(target) ||
+            popover.contains(target) ||
+            target === activeInput ||
+            activeInput?.contains?.(target)
+        ) {
             return;
         }
         hideAll();
-    }, true);
+    }
 
-    // 按 ESC 关闭下拉面板
-    document.addEventListener('keydown', (e) => {
+    function handleKeyDown(e) {
         if (e.key === 'Escape' && isPopoverOpen) {
             e.stopPropagation();
             closePopover();
         }
+    }
+
+    function handleViewportChange() {
+        if (activeInput) scheduleReposition();
+    }
+
+    /**
+     * 为主文档或任意同源 iframe 的 contentDocument 绑定事件穿透监听
+     * 注：全部使用稳定函数引用，addEventListener 原生幂等去重；即便第三方脚本通过 document.open() 清空过同源 iframe 监听器也能自动重绑
+     */
+    function bindDocumentEvents(doc) {
+        if (!doc) return;
+
+        doc.addEventListener('focusin', handleFocusIn, true);
+        doc.addEventListener('click', handleClick, true);
+        doc.addEventListener('focusout', handleFocusOut, true);
+        doc.addEventListener('pointerdown', handlePointerDownOutside, true);
+        doc.addEventListener('keydown', handleKeyDown, true);
+        doc.addEventListener('scroll', handleViewportChange, true);
+
+        const win = doc.defaultView;
+        if (win) {
+            win.addEventListener('resize', handleViewportChange);
+        }
+
+        // 递归扫描该文档下已有的子 iframe
+        scanAndBindIframes(doc);
+    }
+
+    function tryBindIframe(iframeEl) {
+        if (!isElementNode(iframeEl) || iframeEl.tagName.toUpperCase() !== 'IFRAME') return;
+
+        if (!iframeEl.__acmQuickFillLoadBound) {
+            iframeEl.__acmQuickFillLoadBound = true;
+            iframeEl.addEventListener('load', () => {
+                try {
+                    if (iframeEl.contentDocument) {
+                        bindDocumentEvents(iframeEl.contentDocument);
+                    }
+                } catch {
+                    // 跨域 iframe 忽略
+                }
+            });
+        }
+
+        try {
+            if (iframeEl.contentDocument) {
+                bindDocumentEvents(iframeEl.contentDocument);
+            }
+        } catch {
+            // 跨域 iframe 忽略
+        }
+    }
+
+    function scanAndBindIframes(rootNode = document) {
+        let iframes = [];
+        try {
+            iframes = Array.from(rootNode.querySelectorAll?.('iframe') || []);
+        } catch {
+            return;
+        }
+        for (const frame of iframes) {
+            tryBindIframe(frame);
+        }
+    }
+
+    // 绑定主文档并监听后续由酒馆助手/扩展动态创建的同源 iframe
+    bindDocumentEvents(document);
+
+    if (typeof MutationObserver !== 'undefined') {
+        const iframeObserver = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+                for (const node of m.addedNodes) {
+                    if (!isElementNode(node)) continue;
+                    if (node.tagName.toUpperCase() === 'IFRAME') {
+                        tryBindIframe(node);
+                    } else if (node.querySelectorAll) {
+                        const nestedFrames = node.querySelectorAll('iframe');
+                        for (const nf of nestedFrames) {
+                            tryBindIframe(nf);
+                        }
+                    }
+                    if (node.shadowRoot) {
+                        scanAndBindIframes(node.shadowRoot);
+                    }
+                }
+            }
+        });
+        iframeObserver.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+        });
+    }
+
+    // 鼠标移入或触屏点击切入同源 iframe（含 document.open/write 动态面板）时即时穿透并激活当前焦点框
+    document.addEventListener('mouseover', (e) => {
+        const t = extractRealEventTarget(e);
+        if (t && t.tagName.toUpperCase() === 'IFRAME') {
+            tryBindIframe(t);
+        }
     }, true);
 
-    // 页面或内部抽屉滚动、窗口缩放时实时跟随定位
-    window.addEventListener('scroll', () => {
-        if (activeInput) scheduleReposition();
-    }, true);
-
-    window.addEventListener('resize', () => {
-        if (activeInput) scheduleReposition();
+    window.addEventListener('blur', () => {
+        setTimeout(() => {
+            let curActive = document.activeElement;
+            while (curActive) {
+                if (curActive.shadowRoot?.activeElement) {
+                    curActive = curActive.shadowRoot.activeElement;
+                    continue;
+                }
+                if (curActive.tagName?.toUpperCase() === 'IFRAME') {
+                    tryBindIframe(curActive);
+                    try {
+                        const innerDoc = curActive.contentDocument;
+                        if (innerDoc?.activeElement) {
+                            curActive = innerDoc.activeElement;
+                            continue;
+                        }
+                    } catch {
+                        break;
+                    }
+                }
+                break;
+            }
+            if (isElementNode(curActive) && detectFieldRole(curActive, { allowSelect: false })) {
+                activateForInput(curActive);
+            }
+        }, 30);
     });
 
-    // 小钥匙按钮交互：阻止默认 mousedown 以免原输入框失焦导致移动端键盘闪烁
+    // 小钥匙按钮交互：阻止默认 pointerdown 以免原输入框失焦导致移动端键盘收起
     keyBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -816,8 +1129,7 @@ export function initGlobalQuickFill({
     // 下拉面板内部事件委托
     popover.addEventListener('pointerdown', (e) => {
         const target = e.target;
-        if (target instanceof HTMLElement && !target.classList.contains('acm-qf-search')) {
-            // 点击按钮时不抢走焦点，搜索框允许正常聚焦输入
+        if (isElementNode(target) && !target.classList.contains('acm-qf-search')) {
             e.preventDefault();
         }
         e.stopPropagation();
@@ -825,14 +1137,16 @@ export function initGlobalQuickFill({
 
     popover.addEventListener('input', (e) => {
         const target = e.target;
-        if (target instanceof HTMLInputElement && target.classList.contains('acm-qf-search')) {
+        if (isElementNode(target) && target.classList.contains('acm-qf-search')) {
             filterKeyword = target.value;
             const cursorPos = target.selectionStart ?? filterKeyword.length;
             renderPopoverContent();
             const newSearch = popover.querySelector('.acm-qf-search');
-            if (newSearch instanceof HTMLInputElement) {
+            if (newSearch && typeof newSearch.focus === 'function') {
                 newSearch.focus();
-                newSearch.setSelectionRange(cursorPos, cursorPos);
+                if (typeof newSearch.setSelectionRange === 'function') {
+                    newSearch.setSelectionRange(cursorPos, cursorPos);
+                }
             }
             scheduleReposition();
         }
@@ -840,9 +1154,8 @@ export function initGlobalQuickFill({
 
     popover.addEventListener('click', async (e) => {
         const target = e.target;
-        if (!(target instanceof HTMLElement)) return;
+        if (!isElementNode(target)) return;
 
-        // 切换“整套联动 / 仅填当前框”
         const modeBtn = target.closest('.acm-qf-mode-btn');
         if (modeBtn) {
             e.preventDefault();
@@ -857,7 +1170,6 @@ export function initGlobalQuickFill({
             return;
         }
 
-        // 选择具体方案并填入
         const itemBtn = target.closest('.acm-qf-item');
         if (itemBtn) {
             e.preventDefault();

@@ -111,7 +111,7 @@
     <main>
         <header>
             <h1 id="plugin-name">licedy/api-config-manager</h1>
-            <span class="version" id="plugin-version">v1.5.0</span>
+            <span class="version" id="plugin-version">v1.5.1</span>
         </header>
 
         <p id="plugin-desc">用于 SillyTavern / TauriTavern 的原生第三方扩展插件，支持保存、分组管理与一键切换多个 API 配置（Custom OpenAI 兼容、Google AI Studio 与 Google Vertex AI），支持一键拉取当前界面配置与全局副 API 输入框小钥匙快速填写。</p>
@@ -121,11 +121,10 @@
         </div>
 
         <h2>最近更新记录</h2>
-        <pre id="plugin-changelog">## v1.5.0 (2026-12-22)
+        <pre id="plugin-changelog">## v1.5.1 (2026-12-22)
 
-### 新功能
-- 全局 API 输入框小钥匙快速填写：在任意第三方副 API 插件的 URL / 密钥 / 模型输入框聚焦时浮现小钥匙，支持分组选择与筛选。
-- 智能整套联动填充：选中方案后默认自动联动填入同一面板内的 URL、密钥与模型（可切换仅填当前框），标题栏新增全局小钥匙总开关。</pre>
+### 修复
+- 修复第三方弹窗与前端面板中小钥匙不显示：解除 bg/icon/img 类名误拦截，提升至最高层级压过全屏遮罩，并新增同源 iframe（酒馆助手面板等）与 Shadow DOM 穿透支持。</pre>
 
         <footer>
             运行环境：SillyTavern / TauriTavern 原生扩展（纯原生 ES Module，免编译）
