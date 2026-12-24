@@ -499,19 +499,33 @@ function findSiblingApiFields(anchorEl, anchorRole) {
 }
 
 /**
- * 修正 fixed 元素在含有 transform / backdrop-filter / top-layer dialog 容器内的坐标偏移
+ * 设置 fixed 定位，仅在坐标实际变化且存在容器偏移（如 <dialog>/transform 祖先）时做一次性补偿，避免重复回流抖动
  */
 function applyFixedPositionWithCompensation(el, desiredLeft, desiredTop) {
-    el.style.left = `${Math.round(desiredLeft)}px`;
-    el.style.top = `${Math.round(desiredTop)}px`;
+    const roundedLeft = Math.round(desiredLeft);
+    const roundedTop = Math.round(desiredTop);
+
+    if (el.__acmDesiredLeft === roundedLeft && el.__acmDesiredTop === roundedTop && el.style.left && el.style.top) {
+        return;
+    }
+
+    el.__acmDesiredLeft = roundedLeft;
+    el.__acmDesiredTop = roundedTop;
+    el.style.left = `${roundedLeft}px`;
+    el.style.top = `${roundedTop}px`;
 
     const actual = el.getBoundingClientRect();
-    const dx = desiredLeft - actual.left;
-    const dy = desiredTop - actual.top;
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        el.style.left = `${Math.round(desiredLeft + dx)}px`;
-        el.style.top = `${Math.round(desiredTop + dy)}px`;
+    const dx = roundedLeft - actual.left;
+    const dy = roundedTop - actual.top;
+    if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
+        el.style.left = `${Math.round(roundedLeft + dx)}px`;
+        el.style.top = `${Math.round(roundedTop + dy)}px`;
     }
+}
+
+function resetCachedPosition(el) {
+    el.__acmDesiredLeft = undefined;
+    el.__acmDesiredTop = undefined;
 }
 
 /**
@@ -555,11 +569,21 @@ export function initGlobalQuickFill({
     let activeInput = null;
     let activeRole = null;
     let isPopoverOpen = false;
+    let popoverPlacement = null; // 'below' | 'above'，展开期间保持方向稳定防上下跳动
     let filterKeyword = '';
     let blurTimer = null;
     let rafId = null;
+    let floatingInteractionUntil = 0;
 
     const boundShadowRoots = new WeakSet();
+
+    function markFloatingInteraction(durationMs = 450) {
+        floatingInteractionUntil = Date.now() + durationMs;
+        if (blurTimer) {
+            clearTimeout(blurTimer);
+            blurTimer = null;
+        }
+    }
 
     // 创建全局唯一的小钥匙悬浮按钮与方案下拉面板（使用内联 SVG 避免第三方弹窗重置 font-family 导致图标空白）
     const keyBtn = document.createElement('button');
@@ -609,10 +633,14 @@ export function initGlobalQuickFill({
             : null;
         const host = topDialog || document.body;
 
-        // 确保节点位于 host 末尾，始终压过后续动态挂载的同级全屏遮罩层
-        if (keyBtn.parentElement !== host || popover.parentElement !== host || popover.nextElementSibling !== null) {
+        // 仅当宿主容器真正变化时才移动节点；绝不在同宿主内反复 appendChild（否则会重置内部滚动条并打断点击导致闪烁）
+        if (keyBtn.parentElement !== host) {
             host.appendChild(keyBtn);
+            resetCachedPosition(keyBtn);
+        }
+        if (popover.parentElement !== host) {
             host.appendChild(popover);
+            resetCachedPosition(popover);
         }
     }
 
@@ -633,13 +661,18 @@ export function initGlobalQuickFill({
         return Boolean(source === CHAT_COMPLETION_SOURCES.CUSTOM && config?.secretId);
     }
 
-    function positionFloatingElements() {
+    function positionFloatingElements({ force = false } = {}) {
         if (!activeInput || !isEnabled() || !isElementVisible(activeInput)) {
             hideAll();
             return;
         }
 
         resolveTopHostContainer(activeInput);
+
+        if (force) {
+            resetCachedPosition(keyBtn);
+            resetCachedPosition(popover);
+        }
 
         const rect = getViewportRect(activeInput);
         const vw = window.innerWidth || document.documentElement.clientWidth;
@@ -663,19 +696,40 @@ export function initGlobalQuickFill({
             const popWidth = Math.min(300, vw - 16);
             popover.style.width = `${popWidth}px`;
 
+            const spaceBelow = Math.max(0, vh - rect.bottom - 10);
+            const spaceAbove = Math.max(0, rect.top - 10);
+
+            // 展开期间锁定上下方向，仅当当前方向空间严重不足且另一侧明显更宽裕时才切换
+            if (!popoverPlacement) {
+                popoverPlacement = (spaceBelow < 180 && spaceAbove > spaceBelow) ? 'above' : 'below';
+            } else if (popoverPlacement === 'below' && spaceBelow < 120 && spaceAbove > spaceBelow + 60) {
+                popoverPlacement = 'above';
+            } else if (popoverPlacement === 'above' && spaceAbove < 120 && spaceBelow > spaceAbove + 60) {
+                popoverPlacement = 'below';
+            }
+
+            const availHeight = popoverPlacement === 'above' ? spaceAbove : spaceBelow;
+            const cappedPopoverMax = Math.max(150, Math.min(320, Math.floor(availHeight)));
+            popover.style.setProperty('max-height', `${cappedPopoverMax}px`, 'important');
+
+            const listEl = popover.querySelector('.acm-qf-list');
+            if (listEl) {
+                const headerH = popover.querySelector('.acm-qf-header')?.offsetHeight || 34;
+                const searchH = popover.querySelector('.acm-qf-search-wrap')?.offsetHeight || 0;
+                const listMax = Math.max(88, cappedPopoverMax - headerH - searchH - 4);
+                listEl.style.setProperty('max-height', `${listMax}px`, 'important');
+            }
+
             const popRect = popover.getBoundingClientRect();
-            const popHeight = popRect.height || 220;
+            const popHeight = Math.min(popRect.height || cappedPopoverMax, cappedPopoverMax);
 
             let popLeft = rect.right - popWidth;
             if (popLeft < 8) popLeft = Math.max(8, rect.left);
             if (popLeft + popWidth > vw - 8) popLeft = vw - popWidth - 8;
 
-            const spaceBelow = vh - rect.bottom - 8;
-            const spaceAbove = rect.top - 8;
-            let popTop = rect.bottom + 5;
-            if (spaceBelow < Math.min(popHeight, 190) && spaceAbove > spaceBelow) {
-                popTop = Math.max(8, rect.top - popHeight - 5);
-            }
+            const popTop = popoverPlacement === 'above'
+                ? Math.max(8, rect.top - popHeight - 5)
+                : Math.min(Math.max(8, vh - popHeight - 8), rect.bottom + 5);
 
             applyFixedPositionWithCompensation(popover, popLeft, popTop);
         }
@@ -689,10 +743,7 @@ export function initGlobalQuickFill({
         });
     }
 
-    function renderPopoverContent() {
-        const configs = Array.isArray(getConfigs()) ? getConfigs() : [];
-        const singleOnly = isSingleOnly();
-        const roleLabel = ROLE_LABELS[activeRole] || '当前框';
+    function buildPopoverListHtml(configs) {
         const kw = filterKeyword.trim().toLowerCase();
 
         const filtered = configs
@@ -703,6 +754,13 @@ export function initGlobalQuickFill({
                 return hay.includes(kw);
             });
 
+        if (configs.length === 0) {
+            return '<div class="acm-qf-empty">暂无已保存的 API 方案</div>';
+        }
+        if (filtered.length === 0) {
+            return '<div class="acm-qf-empty">无匹配方案</div>';
+        }
+
         const grouped = {};
         for (const item of filtered) {
             const g = item.config.group || '未分组';
@@ -711,44 +769,55 @@ export function initGlobalQuickFill({
         }
 
         let listHtml = '';
-        if (configs.length === 0) {
-            listHtml = '<div class="acm-qf-empty">暂无已保存的 API 方案</div>';
-        } else if (filtered.length === 0) {
-            listHtml = '<div class="acm-qf-empty">无匹配方案</div>';
-        } else {
-            Object.keys(grouped).sort().forEach(groupName => {
-                const items = grouped[groupName];
-                listHtml += `<div class="acm-qf-group-title">${escapeHtml(groupName)} <span>(${items.length})</span></div>`;
-                items.forEach(({ config, index }) => {
-                    const { source, url, key, model } = extractConfigFillValues(config);
-                    const sourceClass = source !== CHAT_COMPLETION_SOURCES.CUSTOM
-                        ? ` acm-qf-item-${source}`
-                        : '';
-                    const hasKey = Boolean(key) || hasBoundSecret(config);
+        Object.keys(grouped).sort().forEach(groupName => {
+            const items = grouped[groupName];
+            listHtml += `<div class="acm-qf-group-title">${escapeHtml(groupName)} <span>(${items.length})</span></div>`;
+            items.forEach(({ config, index }) => {
+                const { source, url, key, model } = extractConfigFillValues(config);
+                const sourceClass = source !== CHAT_COMPLETION_SOURCES.CUSTOM
+                    ? ` acm-qf-item-${source}`
+                    : '';
+                const hasKey = Boolean(key) || hasBoundSecret(config);
 
-                    const badges = [
-                        url ? '<span class="acm-qf-cap">URL</span>' : '',
-                        hasKey ? '<span class="acm-qf-cap">Key</span>' : '',
-                        model ? '<span class="acm-qf-cap">模型</span>' : '',
-                    ].filter(Boolean).join('');
+                const badges = [
+                    url ? '<span class="acm-qf-cap">URL</span>' : '',
+                    hasKey ? '<span class="acm-qf-cap">Key</span>' : '',
+                    model ? '<span class="acm-qf-cap">模型</span>' : '',
+                ].filter(Boolean).join('');
 
-                    const subLine = model
-                        ? escapeHtml(model)
-                        : (url ? escapeHtml(url.replace(/^https?:\/\//i, '')) : '未设置模型');
+                const subLine = model
+                    ? escapeHtml(model)
+                    : (url ? escapeHtml(url.replace(/^https?:\/\//i, '')) : '未设置模型');
 
-                    listHtml += `
-                        <button type="button" class="acm-qf-item${sourceClass}" data-index="${index}">
-                            <div class="acm-qf-item-top">
-                                <span class="acm-qf-item-name" title="${escapeHtml(config.name)}">${escapeHtml(config.name)}</span>
-                                <span class="acm-qf-item-caps">${badges}</span>
-                            </div>
-                            <div class="acm-qf-item-sub" title="${subLine}">${subLine}</div>
-                        </button>
-                    `;
-                });
+                listHtml += `
+                    <button type="button" class="acm-qf-item${sourceClass}" data-index="${index}">
+                        <div class="acm-qf-item-top">
+                            <span class="acm-qf-item-name" title="${escapeHtml(config.name)}">${escapeHtml(config.name)}</span>
+                            <span class="acm-qf-item-caps">${badges}</span>
+                        </div>
+                        <div class="acm-qf-item-sub" title="${subLine}">${subLine}</div>
+                    </button>
+                `;
             });
+        });
+
+        return listHtml;
+    }
+
+    function renderPopoverContent({ listOnly = false } = {}) {
+        const configs = Array.isArray(getConfigs()) ? getConfigs() : [];
+        const listHtml = buildPopoverListHtml(configs);
+
+        if (listOnly) {
+            const existingList = popover.querySelector('.acm-qf-list');
+            if (existingList) {
+                existingList.innerHTML = listHtml;
+                return;
+            }
         }
 
+        const singleOnly = isSingleOnly();
+        const roleLabel = ROLE_LABELS[activeRole] || '当前框';
         const showSearch = configs.length >= 4 || Boolean(filterKeyword);
 
         popover.innerHTML = `
@@ -769,24 +838,29 @@ export function initGlobalQuickFill({
 
     function openPopover() {
         if (!activeInput) return;
+        markFloatingInteraction();
         filterKeyword = '';
+        popoverPlacement = null;
         isPopoverOpen = true;
         keyBtn.classList.add('is-open');
         renderPopoverContent();
         popover.style.display = 'flex';
-        positionFloatingElements();
+        positionFloatingElements({ force: true });
     }
 
     function closePopover() {
         isPopoverOpen = false;
+        popoverPlacement = null;
         filterKeyword = '';
         keyBtn.classList.remove('is-open');
         popover.style.display = 'none';
+        resetCachedPosition(popover);
     }
 
     function hideAll() {
         closePopover();
         keyBtn.style.display = 'none';
+        resetCachedPosition(keyBtn);
         activeInput = null;
         activeRole = null;
     }
@@ -882,14 +956,22 @@ export function initGlobalQuickFill({
         }
 
         const changedInput = activeInput !== el;
+        // 若用户正在点击或滑动下拉面板，避免弹窗的焦点陷阱把面板强行关掉
+        if (changedInput && isPopoverOpen && Date.now() < floatingInteractionUntil) {
+            return;
+        }
+
         activeInput = el;
         activeRole = role;
 
-        if (changedInput && isPopoverOpen) {
-            closePopover();
+        if (changedInput) {
+            resetCachedPosition(keyBtn);
+            if (isPopoverOpen) {
+                closePopover();
+            }
         }
 
-        positionFloatingElements();
+        positionFloatingElements({ force: changedInput });
     }
 
     function extractRealEventTarget(e) {
@@ -911,15 +993,13 @@ export function initGlobalQuickFill({
         const root = target.getRootNode?.();
         if (root && root.host && !boundShadowRoots.has(root)) {
             boundShadowRoots.add(root);
-            root.addEventListener('scroll', () => {
-                if (activeInput) scheduleReposition();
-            }, true);
+            root.addEventListener('scroll', handleViewportChange, true);
         }
 
         const role = detectFieldRole(target, { allowSelect: false });
         if (role) {
             activateForInput(target);
-        } else if (!isPopoverOpen) {
+        } else if (!isPopoverOpen && Date.now() >= floatingInteractionUntil) {
             hideAll();
         }
     }
@@ -938,6 +1018,9 @@ export function initGlobalQuickFill({
     function handleFocusOut() {
         if (blurTimer) clearTimeout(blurTimer);
         blurTimer = setTimeout(() => {
+            if (isPopoverOpen || Date.now() < floatingInteractionUntil) {
+                return;
+            }
             const focused = getDeepActiveElement(document);
             if (
                 focused &&
@@ -945,10 +1028,8 @@ export function initGlobalQuickFill({
             ) {
                 return;
             }
-            if (!isPopoverOpen) {
-                hideAll();
-            }
-        }, 180);
+            hideAll();
+        }, 200);
     }
 
     function handlePointerDownOutside(e) {
@@ -981,8 +1062,14 @@ export function initGlobalQuickFill({
         }
     }
 
-    function handleViewportChange() {
-        if (activeInput) scheduleReposition();
+    function handleViewportChange(e) {
+        if (!activeInput) return;
+        const t = e?.target;
+        // 关键：下拉列表自身滚动绝不触发重定位，避免滚动中断或重排闪烁
+        if (t && (t === popover || popover.contains(t) || t === keyBtn || keyBtn.contains(t))) {
+            return;
+        }
+        scheduleReposition();
     }
 
     /**
@@ -1082,14 +1169,18 @@ export function initGlobalQuickFill({
     }, true);
 
     window.addEventListener('blur', () => {
+        if (isPopoverOpen || Date.now() < floatingInteractionUntil) return;
         setTimeout(() => {
+            if (isPopoverOpen || Date.now() < floatingInteractionUntil) return;
             let curActive = document.activeElement;
+            let enteredIframe = false;
             while (curActive) {
                 if (curActive.shadowRoot?.activeElement) {
                     curActive = curActive.shadowRoot.activeElement;
                     continue;
                 }
                 if (curActive.tagName?.toUpperCase() === 'IFRAME') {
+                    enteredIframe = true;
                     tryBindIframe(curActive);
                     try {
                         const innerDoc = curActive.contentDocument;
@@ -1103,19 +1194,23 @@ export function initGlobalQuickFill({
                 }
                 break;
             }
-            if (isElementNode(curActive) && detectFieldRole(curActive, { allowSelect: false })) {
+            if (enteredIframe && isElementNode(curActive) && curActive !== activeInput && detectFieldRole(curActive, { allowSelect: false })) {
                 activateForInput(curActive);
             }
-        }, 30);
+        }, 40);
     });
 
-    // 小钥匙按钮交互：阻止默认 pointerdown 以免原输入框失焦导致移动端键盘收起
+    // 小钥匙按钮交互：标记交互窗口防止 blurTimer 误隐藏；仅桌面鼠标阻止默认焦点转移
     keyBtn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
+        markFloatingInteraction(500);
         e.stopPropagation();
+        if (e.pointerType === 'mouse') {
+            e.preventDefault();
+        }
     });
 
     keyBtn.addEventListener('click', (e) => {
+        markFloatingInteraction(400);
         e.preventDefault();
         e.stopPropagation();
         if (!activeInput) return;
@@ -1126,29 +1221,27 @@ export function initGlobalQuickFill({
         }
     });
 
-    // 下拉面板内部事件委托
+    // 下拉面板内部事件隔离：不调用 preventDefault，保证滚轮/滚动条拖动/触屏滑动与点击 100% 原生可用
     popover.addEventListener('pointerdown', (e) => {
-        const target = e.target;
-        if (isElementNode(target) && !target.classList.contains('acm-qf-search')) {
-            e.preventDefault();
-        }
+        markFloatingInteraction(600);
         e.stopPropagation();
     });
+
+    popover.addEventListener('wheel', (e) => {
+        // 阻止第三方弹窗挂载在 document/body 的滚动锁定拦截面板滚轮
+        e.stopPropagation();
+    }, { passive: true });
+
+    popover.addEventListener('touchmove', (e) => {
+        // 阻止第三方弹窗触摸滚动锁定拦截移动端列表滑动
+        e.stopPropagation();
+    }, { passive: true });
 
     popover.addEventListener('input', (e) => {
         const target = e.target;
         if (isElementNode(target) && target.classList.contains('acm-qf-search')) {
             filterKeyword = target.value;
-            const cursorPos = target.selectionStart ?? filterKeyword.length;
-            renderPopoverContent();
-            const newSearch = popover.querySelector('.acm-qf-search');
-            if (newSearch && typeof newSearch.focus === 'function') {
-                newSearch.focus();
-                if (typeof newSearch.setSelectionRange === 'function') {
-                    newSearch.setSelectionRange(cursorPos, cursorPos);
-                }
-            }
-            scheduleReposition();
+            renderPopoverContent({ listOnly: true });
         }
     });
 
@@ -1158,6 +1251,7 @@ export function initGlobalQuickFill({
 
         const modeBtn = target.closest('.acm-qf-mode-btn');
         if (modeBtn) {
+            markFloatingInteraction(400);
             e.preventDefault();
             e.stopPropagation();
             const settings = getSettings();
@@ -1166,12 +1260,13 @@ export function initGlobalQuickFill({
                 if (typeof onSettingsChange === 'function') onSettingsChange();
             }
             renderPopoverContent();
-            scheduleReposition();
+            positionFloatingElements({ force: true });
             return;
         }
 
         const itemBtn = target.closest('.acm-qf-item');
         if (itemBtn) {
+            markFloatingInteraction(400);
             e.preventDefault();
             e.stopPropagation();
             const idx = Number(itemBtn.getAttribute('data-index'));
@@ -1186,7 +1281,7 @@ export function initGlobalQuickFill({
         refresh() {
             if (isPopoverOpen) {
                 renderPopoverContent();
-                scheduleReposition();
+                positionFloatingElements({ force: true });
             }
         },
         setEnabled(enabled) {

@@ -33,7 +33,7 @@ const MODULE_NAME = 'api-config-manager';
 // 扩展信息
 const EXTENSION_INFO = {
     name: 'API配置管理器',
-    version: '1.5.1',
+    version: '1.5.2',
     author: 'Lorenzzz-Elio',
     repository: 'https://github.com/Lorenzzz-Elio/api-config-manager'
 };
